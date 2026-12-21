@@ -144,6 +144,19 @@ private:
     const Address addr;
 };
 
+// The CPU backends. The interpreter doesn't generate any host code, so it runs where a JIT can't,
+// like iOS and iPadOS, and the build for those has it only.
+enum class CPUBackend : uint8_t {
+    dynarmic,
+    interpreter,
+};
+
+// True when this build has the Dynarmic JIT, false when it was built with VITA3K_NO_JIT
+bool cpu_backend_jit_available();
+// Picks the backend that init_cpu makes from now on. A build with no JIT keeps the interpreter.
+void set_cpu_backend(CPUBackend backend);
+CPUBackend get_cpu_backend();
+
 CPUStatePtr init_cpu(bool cpu_opt, SceUID thread_id, std::size_t processor_id, MemState &mem);
 
 // The CPU state running on this host thread, for signal handlers

@@ -61,7 +61,7 @@ if(WIN32)
 	target_link_libraries(renderer PRIVATE opengl32)
 endif()
 
-if(APPLE)
+if(APPLE AND NOT IOS)
 	target_sources(renderer PRIVATE src/vulkan/metal_layer.mm)
 	target_link_libraries(renderer PRIVATE "-framework QuartzCore" "-framework Cocoa")
 endif()

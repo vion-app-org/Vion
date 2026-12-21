@@ -13,13 +13,21 @@ project(Vita3K)
 include(ProcessorCount)
 ProcessorCount(CPU_COUNT)
 
+# VITA3K_NO_JIT builds without the Dynarmic JIT, which iOS and iPadOS need. The option is declared
+# here since the externals and the cpu library both read it.
+option(VITA3K_NO_JIT "Build only the interpreter CPU backend, without the Dynarmic JIT" ON)
+
 # Define the Architecture variable, right now it should only contain "x86_64" or "arm64"
 include("external/dynarmic/CMakeModules/DetectArchitecture.cmake")
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
-set(CMAKE_OSX_DEPLOYMENT_TARGET 13.3)
+if (IOS)
+	set(CMAKE_OSX_DEPLOYMENT_TARGET 17.0)
+else()
+	set(CMAKE_OSX_DEPLOYMENT_TARGET 13.3)
+endif()
 
 # workaround for SDL due to cmake bug
 # https://github.com/libsdl-org/SDL/issues/6454
@@ -113,6 +121,17 @@ option(VITA3K_FORCE_SYSTEM_BOOST "Force Vita3K build process to use the Boost ve
 macro(get_boost)
 	set(Boost_NO_WARN_NEW_VERSIONS 1)
 
+	if(IOS)
+		set(DEVICE_TYPE "iphoneos")
+		if(${CMAKE_OSX_SYSROOT} STREQUAL "iphonesimulator" OR ${CMAKE_OSX_SYSROOT} MATCHES "iPhoneSimulator")
+			set(DEVICE_TYPE "iphonesimulator")
+		endif()
+
+		set(Boost_ROOT "$ENV{HOME}/.local/${DEVICE_TYPE}")
+		set(Boost_INCLUDE_DIR "$ENV{HOME}/.local/${DEVICE_TYPE}/include")
+		set(Boost_LIBRARY_DIR "$ENV{HOME}/.local/${DEVICE_TYPE}/lib")
+	endif()
+	
 	if(VITA3K_FORCE_SYSTEM_BOOST)
 		find_package(Boost 1.82 REQUIRED)
 	elseif(NOT VITA3K_FORCE_CUSTOM_BOOST)

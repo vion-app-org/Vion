@@ -88,3 +88,6 @@
 [submodule "external/7zip"]
 	path = external/7zip
 	url = https://github.com/ip7z/7zip.git
+[submodule "external/ffmpeg-ios"]
+	path = external/ffmpeg-ios
+	url = https://github.com/jarrodnorwell/ffmpeg-core

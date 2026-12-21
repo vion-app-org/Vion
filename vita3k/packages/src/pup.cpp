@@ -29,6 +29,7 @@
 #include <util/fs.h>
 
 #include <algorithm>
+#include <cctype>
 #include <fstream>
 #include <map>
 
@@ -257,6 +258,15 @@ static void decrypt_pup_packages(const fs::path &src, const fs::path &dest, KeyS
     join_files(dest, "sa0-", dest / "sa0.img");
 }
 
+static constexpr const char *INSTALLED_FIRMWARE_VERSION_FILE = "firmware_version.txt";
+
+static std::string trim_firmware_version(std::string version) {
+    const auto is_space = [](unsigned char c) { return std::isspace(c) != 0; };
+    version.erase(version.begin(), std::find_if_not(version.begin(), version.end(), is_space));
+    version.erase(std::find_if_not(version.rbegin(), version.rend(), is_space).base(), version.end());
+    return version;
+}
+
 std::string install_pup(const fs::path &vita_fs_path, const fs::path &pup_path, const std::function<void(uint32_t)> &progress_callback) {
     fs::path pup_dec_root = vita_fs_path / "PUP_DEC";
     if (fs::exists(pup_dec_root)) {
@@ -308,7 +318,32 @@ std::string install_pup(const fs::path &vita_fs_path, const fs::path &pup_path, 
     } else
         LOG_WARN("Firmware Version file not found!");
 
+    fw_version = trim_firmware_version(fw_version);
+
+    // Keep the version after install so it can be read later with get_installed_firmware_version().
+    if (!fw_version.empty()) {
+        std::ofstream saved(vita_fs_path / INSTALLED_FIRMWARE_VERSION_FILE, std::ios::trunc);
+        if (saved.is_open())
+            saved << fw_version << '\n';
+        else
+            LOG_WARN("Could not save installed firmware version");
+    }
+
     fs::remove_all(pup_dec_root);
 
     return fw_version;
+}
+
+std::string get_installed_firmware_version(const fs::path &vita_fs_path) {
+    // No main firmware means nothing is installed, even if an old version file is left over.
+    if (!fs::exists(vita_fs_path / "vs0") || fs::is_empty(vita_fs_path / "vs0"))
+        return {};
+
+    std::ifstream saved(vita_fs_path / INSTALLED_FIRMWARE_VERSION_FILE);
+    if (!saved.is_open())
+        return {}; // Installed before the version was being saved: reinstall to record it.
+
+    std::string fw_version;
+    std::getline(saved, fw_version);
+    return trim_firmware_version(fw_version);
 }

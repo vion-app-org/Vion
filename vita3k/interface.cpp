@@ -22,6 +22,7 @@
 
 #include <cheat/functions.h>
 #include <config/state.h>
+#include <cpu/state.h>
 #include <ctime>
 #include <ctrl/state.h>
 #include <dialog/state.h>
@@ -493,6 +494,8 @@ static ExitCode load_app_impl(SceUID &main_module_id, EmuEnvState &emuenv, const
     emuenv.kernel.process_exit_callback = [&emuenv](int res, std::optional<AppLaunchRequest> relaunch) {
         emuenv.post_app_launch_request(relaunch.value_or(AppLaunchRequest{ .reason = AppLaunchReason::ProcessExit, .exit_code = res }));
     };
+    // The interpreter needs no JIT, a build without one only has it. Threads made from here on use it.
+    set_cpu_backend(emuenv.cfg.cpu_interpreter ? CPUBackend::interpreter : CPUBackend::dynarmic);
     if (!emuenv.kernel.init(emuenv.mem, call_import, emuenv.cfg.current_config.cpu_opt)) {
         LOG_WARN("Failed to init kernel!");
         return KernelInitFailed;
@@ -507,6 +510,7 @@ static ExitCode load_app_impl(SceUID &main_module_id, EmuEnvState &emuenv, const
         logging::set_level(static_cast<spdlog::level::level_enum>(emuenv.cfg.log_level));
     }
 
+    LOG_INFO("CPU backend: {}", get_cpu_backend() == CPUBackend::interpreter ? "interpreter" : "Dynarmic JIT");
     LOG_INFO("CPU Optimisation state: {}", emuenv.cfg.current_config.cpu_opt);
     LOG_INFO("ngs state: {}", emuenv.cfg.current_config.ngs_enable);
     LOG_INFO("Resolution multiplier: {}", emuenv.cfg.resolution_multiplier);
