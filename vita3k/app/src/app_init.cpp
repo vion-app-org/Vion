@@ -172,6 +172,11 @@ static void set_backend_renderer(EmuEnvState &emuenv, const std::string &backend
     emuenv.backend_renderer = (string_utils::toupper(backend_renderer) == "OPENGL")
         ? renderer::Backend::OpenGL
         : renderer::Backend::Vulkan;
+#elif defined(VITA3K_RENDERER_METAL)
+    // OpenGL is not available on Apple platforms: anything but Vulkan gets the Metal renderer
+    emuenv.backend_renderer = (string_utils::toupper(backend_renderer) == "VULKAN")
+        ? renderer::Backend::Vulkan
+        : renderer::Backend::Metal;
 #else
     emuenv.backend_renderer = renderer::Backend::Vulkan;
 #endif

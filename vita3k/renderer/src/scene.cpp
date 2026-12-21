@@ -27,6 +27,7 @@
 
 #include <renderer/gl/functions.h>
 #include <renderer/gl/types.h>
+#include <renderer/metal/state.h>
 
 #include <renderer/vulkan/functions.h>
 #include <renderer/vulkan/state.h>
@@ -122,6 +123,10 @@ COMMAND(handle_set_context) {
         vulkan::set_context(*reinterpret_cast<vulkan::VKContext *>(render_context), mem, reinterpret_cast<vulkan::VKRenderTarget *>(rt), features);
         break;
 
+    case Backend::Metal:
+        metal::set_context(*static_cast<metal::MetalContext *>(render_context), mem, static_cast<metal::MetalRenderTarget *>(rt), features);
+        break;
+
     default:
         REPORT_MISSING(renderer.current_backend);
         break;
@@ -211,6 +216,9 @@ COMMAND(handle_sync_surface_data) {
         vulkan::VKContext *context = reinterpret_cast<vulkan::VKContext *>(render_context);
         if (context->is_recording)
             context->stop_recording(vertex_notification, fragment_notification);
+    } else if (renderer.current_backend == Backend::Metal) {
+        // submits the scene; Metal has no surface readback yet, so the notifications are signaled below
+        metal::end_scene(*static_cast<metal::MetalContext *>(render_context));
     } else if (renderer.current_backend == Backend::OpenGL) {
         // the render target is no longer read as it was at the scene start
         static_cast<gl::GLState &>(renderer).surface_cache.end_scene();
@@ -222,7 +230,7 @@ COMMAND(handle_sync_surface_data) {
         return;
     }
 
-    if (!sync_surface || renderer.current_backend == Backend::Vulkan) {
+    if (!sync_surface || renderer.current_backend == Backend::Vulkan || renderer.current_backend == Backend::Metal) {
         if (helper.cmd->status) {
             complete_command(renderer, helper, 0);
         }
@@ -253,6 +261,7 @@ COMMAND(handle_sync_surface_data) {
         break;
 
     case Backend::Vulkan:
+    case Backend::Metal:
         break;
 
     default:
@@ -327,6 +336,8 @@ COMMAND(handle_draw) {
         record.skip_color_output = skip_color_output;
         if (renderer.current_backend == Backend::Vulkan)
             vulkan::refresh_pipeline(*reinterpret_cast<vulkan::VKContext *>(render_context));
+        else if (renderer.current_backend == Backend::Metal)
+            metal::refresh_pipeline(*static_cast<metal::MetalContext *>(render_context));
     }
 
     switch (renderer.current_backend) {
@@ -337,6 +348,11 @@ COMMAND(handle_draw) {
 
     case Backend::Vulkan:
         vulkan::draw(*reinterpret_cast<vulkan::VKContext *>(render_context), type, format, indices.cast<void>(),
+            count, instance_count, mem, config, base_vertex);
+        break;
+
+    case Backend::Metal:
+        metal::draw(*static_cast<metal::MetalContext *>(render_context), type, format, indices.cast<void>(),
             count, instance_count, mem, config, base_vertex);
         break;
 

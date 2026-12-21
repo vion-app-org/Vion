@@ -81,6 +81,16 @@ public:
         return nullptr;
     }
 
+    // The view the Metal renderer draws in: a MTKView, a view whose layer is a CAMetalLayer, or the layer
+    // itself (see renderer::metal::set_view, which takes precedence). By default the view of handle(),
+    // which on Apple platforms is where the frontends put their Metal-backed view or layer.
+    virtual void *metal_view() const {
+        const DisplayHandle display = handle();
+        if (const auto *apple = std::get_if<MacOSDisplayHandle>(&display))
+            return apple->view;
+        return nullptr;
+    }
+
     virtual void *get_proc_address(const char *name) const {
         return nullptr;
     }

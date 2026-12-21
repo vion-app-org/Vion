@@ -32,6 +32,7 @@
 #include <overlay/shader_compile_notice.h>
 #include <renderer/gl/state.h>
 #include <renderer/gl/types.h>
+#include <renderer/metal/state.h>
 #include <renderer/vulkan/functions.h>
 
 #include <gxm/functions.h>
@@ -85,7 +86,7 @@ void State::update_overlays() {
             auto notice = overlay_manager->get<overlay::shader_compile_notice>();
             if (!notice)
                 notice = overlay_manager->create<overlay::shader_compile_notice>();
-            notice->update_count(m_shaders_compiled_count, current_backend == Backend::Vulkan);
+            notice->update_count(m_shaders_compiled_count, current_backend == Backend::Vulkan || current_backend == Backend::Metal);
         } else if (m_shaders_compiled_count > 0) {
             auto notice = overlay_manager->get<overlay::shader_compile_notice>();
             if (notice && notice->should_hide()) {
@@ -378,6 +379,10 @@ void destroy_render_target_during_shutdown(State &state, std::unique_ptr<RenderT
 
     case Backend::Vulkan:
         vulkan::destroy(dynamic_cast<vulkan::VKState &>(state), rt);
+        break;
+
+    case Backend::Metal:
+        metal::destroy(dynamic_cast<metal::MetalState &>(state), rt);
         break;
     }
 

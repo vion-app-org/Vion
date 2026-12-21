@@ -23,6 +23,7 @@
 
 #include <renderer/gl/functions.h>
 #include <renderer/gl/state.h>
+#include <renderer/metal/state.h>
 #include <renderer/vulkan/functions.h>
 #include <renderer/vulkan/state.h>
 
@@ -63,6 +64,11 @@ COMMAND(handle_create_context) {
 
     case Backend::Vulkan: {
         result = vulkan::create(dynamic_cast<vulkan::VKState &>(renderer), *ctx, mem);
+        break;
+    }
+
+    case Backend::Metal: {
+        result = metal::create(dynamic_cast<metal::MetalState &>(renderer), *ctx);
         break;
     }
 
@@ -117,6 +123,10 @@ COMMAND(handle_create_render_target) {
         result = vulkan::create(dynamic_cast<vulkan::VKState &>(renderer), *render_target, *params, features);
         break;
 
+    case Backend::Metal:
+        result = metal::create(dynamic_cast<metal::MetalState &>(renderer), *render_target, *params, features);
+        break;
+
     default:
         REPORT_MISSING(renderer.current_backend);
         break;
@@ -146,6 +156,10 @@ COMMAND(handle_destroy_render_target) {
 
     case Backend::Vulkan:
         vulkan::destroy(dynamic_cast<vulkan::VKState &>(renderer), *render_target);
+        break;
+
+    case Backend::Metal:
+        metal::destroy(dynamic_cast<metal::MetalState &>(renderer), *render_target);
         break;
 
     default:
@@ -193,6 +207,10 @@ bool create(std::unique_ptr<FragmentProgram> &fp, State &state, const SceGxmProg
         vulkan::create(fp, dynamic_cast<vulkan::VKState &>(state), program, blend);
         break;
 
+    case Backend::Metal:
+        metal::create(fp, dynamic_cast<metal::MetalState &>(state), program, blend);
+        break;
+
     default:
         REPORT_MISSING(state.current_backend);
         return false;
@@ -218,6 +236,10 @@ bool create(std::unique_ptr<VertexProgram> &vp, State &state, const SceGxmProgra
 
     case Backend::Vulkan:
         vulkan::create(vp, dynamic_cast<vulkan::VKState &>(state), program);
+        break;
+
+    case Backend::Metal:
+        metal::create(vp, dynamic_cast<metal::MetalState &>(state), program);
         break;
 
     default:
@@ -276,6 +298,15 @@ bool init(FrameHost &frame, std::unique_ptr<State> &state, Backend backend, cons
         state->init_paths(root_paths);
         state->sys_lang = config.current_config.sys_lang;
         if (!vulkan::create(state, config))
+            return false;
+        break;
+
+    case Backend::Metal:
+        state = std::make_unique<metal::MetalState>();
+        state->frame = &frame;
+        state->init_paths(root_paths);
+        state->sys_lang = config.current_config.sys_lang;
+        if (!metal::create(state, config))
             return false;
         break;
 

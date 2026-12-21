@@ -61,6 +61,30 @@ if(WIN32)
 	target_link_libraries(renderer PRIVATE opengl32)
 endif()
 
+if(IOS AND VITA3K_STATIC_MOLTENVK)
+	# There is no MoltenVK dylib for the Vulkan dynamic loader to open, so the renderer
+	# takes vkGetInstanceProcAddr straight from the statically linked MoltenVK.
+	target_compile_definitions(renderer PRIVATE VITA3K_STATIC_MOLTENVK)
+endif()
+
+if(APPLE AND VITA3K_RENDERER_METAL)
+	set(METAL_RENDERER_SOURCES
+		src/metal/scene.mm
+		src/metal/shader.mm
+		src/metal/state.mm
+		src/metal/texture.mm
+		src/metal/translate.mm
+	)
+	target_sources(renderer PRIVATE ${METAL_RENDERER_SOURCES})
+	# the Metal renderer keeps its Objective-C objects in C++ structs, which needs ARC
+	set_source_files_properties(${METAL_RENDERER_SOURCES} PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+	target_link_libraries(renderer PRIVATE spirv-cross-msl
+		"-framework Foundation" "-framework Metal" "-framework MetalKit" "-framework QuartzCore")
+else()
+	# the shared code calls into renderer::metal without #ifdef, this makes creating it fail cleanly
+	target_sources(renderer PRIVATE src/metal/stub.cpp)
+endif()
+
 if(APPLE AND NOT IOS)
 	target_sources(renderer PRIVATE src/vulkan/metal_layer.mm)
 	target_link_libraries(renderer PRIVATE "-framework QuartzCore" "-framework Cocoa")

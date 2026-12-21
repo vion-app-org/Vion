@@ -24,6 +24,7 @@
 
 #include <renderer/gl/functions.h>
 #include <renderer/gl/state.h>
+#include <renderer/metal/state.h>
 #include <renderer/vulkan/functions.h>
 #include <renderer/vulkan/state.h>
 #include <renderer/vulkan/types.h>
@@ -84,6 +85,10 @@ COMMAND(handle_set_screen_filter) {
 
     case Backend::Vulkan:
         dynamic_cast<vulkan::VKState &>(renderer).screen_renderer.set_filter(*filter);
+        break;
+
+    case Backend::Metal:
+        dynamic_cast<metal::MetalState &>(renderer).set_screen_filter(*filter);
         break;
     }
 }

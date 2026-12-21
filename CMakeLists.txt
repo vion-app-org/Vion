@@ -158,6 +158,18 @@ endif()
 
 if(APPLE)
 	option(VITA3K_USE_SYSTEM_MOLTENVK "Use the MoltenVK version in the system instead of downloading the prebuilt one" OFF)
+	if(IOS)
+		# Link MoltenVK statically on iOS and iPadOS, so the host app does not embed a MoltenVK framework.
+		option(VITA3K_STATIC_MOLTENVK "Use the static MoltenVK xcframework on iOS and iPadOS" ON)
+	endif()
+
+	# The native Metal renderer (vita3k/renderer/src/metal). When it is built, it is the default backend on
+	# macOS, iOS and iPadOS; "backend-renderer: Vulkan" in the config still selects Vulkan through MoltenVK.
+	option(VITA3K_RENDERER_METAL "Build the native Metal renderer and make it the default backend" ON)
+	if(VITA3K_RENDERER_METAL)
+		enable_language(OBJCXX)
+		add_compile_definitions(VITA3K_RENDERER_METAL)
+	endif()
 endif()
 
 if(WIN32)

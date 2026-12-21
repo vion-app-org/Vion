@@ -170,6 +170,7 @@ QStatusBar#emulator_status_bar QPushButton#status_button:hover { border: 1px sol
 QStatusBar#emulator_status_bar QPushButton#status_button:pressed { border: 1px solid #8a8a8a; background: rgba(0, 0, 0, 0.06); }
 QStatusBar#emulator_status_bar QPushButton#status_button[accent="renderer_vulkan"] { color: #ff4444; }
 QStatusBar#emulator_status_bar QPushButton#status_button[accent="renderer_opengl"] { color: #4488ff; }
+QStatusBar#emulator_status_bar QPushButton#status_button[accent="renderer_metal"] { color: #aa55ee; }
 QStatusBar#emulator_status_bar QPushButton#status_button[accent="high"] { color: #ff8800; }
 QStatusBar#emulator_status_bar QPushButton#status_button[accent="standard"] { color: #aaaaaa; }
 QStatusBar#emulator_status_bar QPushButton#status_button[accent="neutral"] { color: #5f5f5f; }

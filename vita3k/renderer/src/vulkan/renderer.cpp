@@ -48,6 +48,12 @@
 #include <MoltenVK/mvk_vulkan.h>
 #endif
 
+#ifdef VITA3K_STATIC_MOLTENVK
+// MoltenVK is linked statically (iOS and iPadOS bridge library). vkutil.h sets VK_NO_PROTOTYPES,
+// so declare the one entry point the dispatcher needs here.
+extern "C" VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance instance, const char *pName);
+#endif
+
 #ifdef __ANDROID__
 #include <SDL3/SDL_system.h>
 #include <dlfcn.h>
@@ -395,6 +401,8 @@ bool VKState::create(std::unique_ptr<renderer::State> &state, const Config &conf
 
         if (!detect_patch_bcn(&texture_cache.support_dxt))
             return false;
+#elif defined(VITA3K_STATIC_MOLTENVK)
+        VULKAN_HPP_DEFAULT_DISPATCHER.init(::vkGetInstanceProcAddr);
 #else
         VULKAN_HPP_DEFAULT_DISPATCHER.init();
 #endif
@@ -1815,6 +1823,8 @@ renderer::VulkanDeviceInfo renderer::enumerate_vulkan_devices(const std::string 
             return info;
 
         dispatch.init(vk_get_instance_proc_addr);
+#elif defined(VITA3K_STATIC_MOLTENVK)
+        dispatch.init(::vkGetInstanceProcAddr);
 #else
         dispatch.init();
 #endif

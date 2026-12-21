@@ -151,7 +151,8 @@ GameWindow::GameWindow(EmuEnvState &emuenv, std::shared_ptr<GuiSettings> gui_set
         setFormat(m_format);
     } else {
 #ifdef __APPLE__
-        setSurfaceType(QSurface::VulkanSurface);
+        // both are a CAMetalLayer-backed view; the Metal renderer draws in it directly, MoltenVK through Vulkan
+        setSurfaceType(m_backend == renderer::Backend::Metal ? QSurface::MetalSurface : QSurface::VulkanSurface);
 #endif
     }
 

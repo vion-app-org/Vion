@@ -20,6 +20,14 @@
 #include <input/physical_key.h>
 #include <util/system.h>
 
+// The renderer a new config starts with. Builds with the native Metal renderer (VITA3K_RENDERER_METAL,
+// Apple platforms only) default to it; "Vulkan" still selects Vulkan through MoltenVK there.
+#if defined(__APPLE__) && defined(VITA3K_RENDERER_METAL)
+#define VITA3K_DEFAULT_BACKEND_RENDERER "Metal"
+#else
+#define VITA3K_DEFAULT_BACKEND_RENDERER "Vulkan"
+#endif
+
 enum ModulesMode {
     AUTOMATIC,
     AUTO_MANUAL,
@@ -144,7 +152,7 @@ using PhysicalKeyCode = input::PhysicalKeyCode;
     code(bool, "stretch_the_display_area", false, stretch_the_display_area)                             \
     code(bool, "fullscreen_hd_res_pixel_perfect", false, fullscreen_hd_res_pixel_perfect)               \
     code(bool, "archive-log", false, archive_log)                                                       \
-    code(std::string, "backend-renderer", "Vulkan", backend_renderer)                                   \
+    code(std::string, "backend-renderer", VITA3K_DEFAULT_BACKEND_RENDERER, backend_renderer)            \
     code(std::string, "custom-driver-name", "", custom_driver_name)                                     \
     code(bool, "turbo-mode", false, turbo_mode)                                                         \
     code(int, "gpu-idx", 0, gpu_idx)                                                                    \

@@ -63,8 +63,9 @@ struct ManifestHeader {
     uint32_t magic;
     uint32_t version;
     uint32_t translator_version;
-    std::array<uint32_t, 2> features;
-    uint32_t reserved;
+    // indexed by Backend (OpenGL, Vulkan, Metal). Metal uses what was a reserved field, which older
+    // manifests left at 0: that reads as other features, so nothing of Metal's is trusted from them.
+    std::array<uint32_t, 3> features;
     uint64_t count;
 };
 static_assert(sizeof(ManifestHeader) == 32);
@@ -82,6 +83,9 @@ static bool is_record(const std::string &file_name) {
 static bool is_generated_by(Backend backend, const std::string &file_name) {
     if (backend == Backend::Vulkan)
         return file_name.starts_with(fmt::format("vk{}-", shader::CURRENT_VERSION)) || file_name.starts_with(fmt::format("pipeline-cache-vk{}", shader::CURRENT_VERSION));
+    // the Metal renderer names its SPIR-V mtl<version>f<features>[fb]- (see metal/shader.mm)
+    if (backend == Backend::Metal)
+        return file_name.starts_with(fmt::format("mtl{}f", shader::CURRENT_VERSION));
 
     const std::string version = fmt::format("v{}", shader::CURRENT_VERSION);
     if (!file_name.starts_with(version))
@@ -114,12 +118,12 @@ static void reset_shaders_cache(State &renderer) {
     std::error_code ec;
     fs::remove_all(renderer.shaders_path, ec);
     fs::remove_all(renderer.shaders_log_path, ec);
-    renderer.shaders_cache_features = { NO_FEATURES, NO_FEATURES };
+    renderer.shaders_cache_features = { NO_FEATURES, NO_FEATURES, NO_FEATURES };
 }
 
 bool get_shaders_cache_hashs(State &renderer) {
     renderer.shaders_cache_hashs.clear();
-    renderer.shaders_cache_features = { NO_FEATURES, NO_FEATURES };
+    renderer.shaders_cache_features = { NO_FEATURES, NO_FEATURES, NO_FEATURES };
     renderer.generated_shaders_stale = false;
 
     // Caches of the previous layout have a manifest for each backend and no record
@@ -160,7 +164,7 @@ bool get_shaders_cache_hashs(State &renderer) {
         remove_generated_shaders(renderer.shaders_path, std::nullopt);
         std::error_code ec;
         fs::remove_all(renderer.shaders_log_path, ec);
-        header.features = { NO_FEATURES, NO_FEATURES };
+        header.features = { NO_FEATURES, NO_FEATURES, NO_FEATURES };
         changed = true;
     }
 
@@ -206,7 +210,6 @@ void save_shaders_cache_hashs(State &renderer, std::vector<ShadersHash> &shaders
         .version = MANIFEST_VERSION,
         .translator_version = shader::CURRENT_VERSION,
         .features = renderer.shaders_cache_features,
-        .reserved = 0,
         .count = shaders_cache_hashs.size(),
     };
     if (!renderer.generated_shaders_stale)

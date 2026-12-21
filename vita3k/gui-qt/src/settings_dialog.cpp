@@ -293,6 +293,9 @@ void SettingsDialog::load_config() {
 #ifndef __APPLE__
     m_ui->backend_renderer_box->addItem(QStringLiteral("OpenGL"));
 #endif
+#if defined(__APPLE__) && defined(VITA3K_RENDERER_METAL)
+    m_ui->backend_renderer_box->addItem(QStringLiteral("Metal"));
+#endif
     m_ui->backend_renderer_box->addItem(QStringLiteral("Vulkan"));
     {
         const int idx = m_ui->backend_renderer_box->findText(
@@ -1491,6 +1494,9 @@ void SettingsDialog::setup_dirty_tracking() {
 
 void SettingsDialog::update_gpu_visibility() {
     const bool is_vulkan = m_ui->backend_renderer_box->currentText() == QStringLiteral("Vulkan");
+    // the Metal renderer has no GPU choice, memory mapping or OpenGL options, and only the plain filters
+    const bool is_metal = m_ui->backend_renderer_box->currentText() == QStringLiteral("Metal");
+    const bool is_opengl = !is_vulkan && !is_metal;
 
     const int gpu_idx = m_ui->gpu_device_box->currentIndex();
     const int mask = app::get_supported_memory_mapping_mask(emuenv, gpu_idx);
@@ -1504,12 +1510,12 @@ void SettingsDialog::update_gpu_visibility() {
     m_ui->memory_mapping_box->setVisible(has_mapping);
 
     // OpenGL-only widgets
-    m_ui->gb_opengl_options->setVisible(!is_vulkan);
-    m_ui->spirv_shader->setVisible(!is_vulkan);
+    m_ui->gb_opengl_options->setVisible(is_opengl);
+    m_ui->spirv_shader->setVisible(is_opengl);
 
     // Shown for both backends: the OpenGL renderer compiles asynchronously too, using its
     // own worker threads. The wording follows the backend because OpenGL has no pipelines.
-    const QString async_label = is_vulkan
+    const QString async_label = !is_opengl
         ? tr("Asynchronous Pipeline Compilation")
         : tr("Asynchronous Shader Compilation");
     m_ui->async_pipeline_compilation->setText(async_label);
@@ -1521,8 +1527,11 @@ void SettingsDialog::update_gpu_visibility() {
             : m_ui->screen_filter_box->currentText();
 
         m_ui->screen_filter_box->clear();
-        m_ui->screen_filter_box->addItems({ QStringLiteral("Nearest"), QStringLiteral("Bilinear"),
-            QStringLiteral("Bicubic"), QStringLiteral("FXAA"), QStringLiteral("SMAA"), QStringLiteral("FSR") });
+        if (is_metal)
+            m_ui->screen_filter_box->addItems({ QStringLiteral("Nearest"), QStringLiteral("Bilinear") });
+        else
+            m_ui->screen_filter_box->addItems({ QStringLiteral("Nearest"), QStringLiteral("Bilinear"),
+                QStringLiteral("Bicubic"), QStringLiteral("FXAA"), QStringLiteral("SMAA"), QStringLiteral("FSR") });
 
         const int idx = m_ui->screen_filter_box->findText(previous);
         m_ui->screen_filter_box->setCurrentIndex(idx >= 0 ? idx : 0);

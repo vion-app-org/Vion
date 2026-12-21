@@ -219,7 +219,8 @@ int run(EmuEnvState &emuenv, app::AppSessionController &session, AppLaunchReques
 
         SDL_Window *window = nullptr;
         SDL_GLContext gl_context = nullptr;
-        FrameHost frame_host(nullptr, &gl_context);
+        SDL_MetalView metal_view = nullptr;
+        FrameHost frame_host(nullptr, &gl_context, &metal_view);
         std::optional<AppLaunchRequest> pending_launch_request;
 
         const auto cleanup_launch = [&](const app::AppSessionStopReason reason) {
@@ -232,6 +233,11 @@ int run(EmuEnvState &emuenv, app::AppSessionController &session, AppLaunchReques
 
             if (hooks.on_window)
                 hooks.on_window(nullptr);
+            // the renderer is stopped, nothing draws in the view any more
+            if (metal_view) {
+                SDL_Metal_DestroyView(metal_view);
+                metal_view = nullptr;
+            }
             if (window) {
                 SDL_DestroyWindow(window);
                 window = nullptr;
@@ -278,6 +284,8 @@ int run(EmuEnvState &emuenv, app::AppSessionController &session, AppLaunchReques
             }
         } else if (emuenv.backend_renderer == renderer::Backend::Vulkan) {
             window_flags |= SDL_WINDOW_VULKAN;
+        } else if (emuenv.backend_renderer == renderer::Backend::Metal) {
+            window_flags |= SDL_WINDOW_METAL;
         }
 
         SDL_PropertiesID window_props = SDL_CreateProperties();
@@ -307,7 +315,17 @@ int run(EmuEnvState &emuenv, app::AppSessionController &session, AppLaunchReques
         }
         if (hooks.on_window)
             hooks.on_window(window);
-        frame_host = FrameHost(window, &gl_context);
+
+        if (emuenv.backend_renderer == renderer::Backend::Metal) {
+            metal_view = SDL_Metal_CreateView(window);
+            if (!metal_view) {
+                LOG_ERROR("SDL_Metal_CreateView failed: {}", SDL_GetError());
+                exit_code = -1;
+                cleanup_launch(app::AppSessionStopReason::LaunchFailure);
+                break;
+            }
+        }
+        frame_host = FrameHost(window, &gl_context, &metal_view);
 
         if (emuenv.backend_renderer == renderer::Backend::OpenGL) {
             gl_context = SDL_GL_CreateContext(window);

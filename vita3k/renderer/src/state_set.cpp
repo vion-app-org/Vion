@@ -25,6 +25,8 @@
 #include <renderer/gl/state.h>
 #include <renderer/gl/types.h>
 
+#include <renderer/metal/state.h>
+
 #include <renderer/vulkan/functions.h>
 #include <renderer/vulkan/state.h>
 #include <renderer/vulkan/types.h>
@@ -69,6 +71,10 @@ COMMAND_SET_STATE(region_clip) {
         vulkan::sync_clipping(*static_cast<vulkan::VKContext *>(render_context));
         break;
 
+    case Backend::Metal:
+        metal::sync_clipping(*static_cast<metal::MetalContext *>(render_context));
+        break;
+
     default:
         REPORT_MISSING(renderer.current_backend);
         break;
@@ -92,6 +98,7 @@ COMMAND_SET_STATE(program) {
             break;
 
         case Backend::Vulkan:
+        case Backend::Metal:
             break;
 
         default:
@@ -106,6 +113,8 @@ COMMAND_SET_STATE(program) {
 
     if (renderer.current_backend == Backend::Vulkan) {
         vulkan::refresh_pipeline(*reinterpret_cast<vulkan::VKContext *>(render_context));
+    } else if (renderer.current_backend == Backend::Metal) {
+        metal::refresh_pipeline(*static_cast<metal::MetalContext *>(render_context));
     }
 }
 
@@ -126,6 +135,10 @@ COMMAND_SET_STATE(uniform_buffer) {
 
     case Backend::Vulkan:
         vulkan::set_uniform_buffer(*reinterpret_cast<vulkan::VKContext *>(render_context), mem, program, is_vertex, block_num, size, data);
+        break;
+
+    case Backend::Metal:
+        metal::set_uniform_buffer(*static_cast<metal::MetalContext *>(render_context), mem, program, is_vertex, block_num, size, data);
         break;
 
     default:
@@ -182,6 +195,10 @@ COMMAND_SET_STATE(viewport) {
             vulkan::sync_viewport_real(*reinterpret_cast<vulkan::VKContext *>(render_context), xOffset, yOffset, zOffset, xScale, yScale, zScale);
             break;
 
+        case Backend::Metal:
+            metal::sync_viewport_real(*static_cast<metal::MetalContext *>(render_context), xOffset, yOffset, zOffset, xScale, yScale, zScale);
+            break;
+
         default:
             REPORT_MISSING(renderer.current_backend);
             break;
@@ -203,6 +220,10 @@ COMMAND_SET_STATE(viewport) {
             vulkan::sync_viewport_flat(*reinterpret_cast<vulkan::VKContext *>(render_context));
             break;
 
+        case Backend::Metal:
+            metal::sync_viewport_flat(*static_cast<metal::MetalContext *>(render_context));
+            break;
+
         default:
             REPORT_MISSING(renderer.current_backend);
             break;
@@ -220,6 +241,11 @@ COMMAND_SET_STATE(viewport) {
         case Backend::Vulkan:
             // We need to sync again state that uses the flip
             vulkan::sync_clipping(*reinterpret_cast<vulkan::VKContext *>(render_context));
+            break;
+
+        case Backend::Metal:
+            // We need to sync again state that uses the flip
+            metal::sync_clipping(*static_cast<metal::MetalContext *>(render_context));
             break;
 
         default:
@@ -249,6 +275,11 @@ COMMAND_SET_STATE(depth_bias) {
             vulkan::sync_depth_bias(*reinterpret_cast<vulkan::VKContext *>(render_context));
         break;
 
+    case Backend::Metal:
+        if (is_front)
+            metal::sync_depth_bias(*static_cast<metal::MetalContext *>(render_context));
+        break;
+
     default:
         REPORT_MISSING(renderer.current_backend);
         break;
@@ -273,6 +304,10 @@ COMMAND_SET_STATE(depth_func) {
 
     case Backend::Vulkan:
         vulkan::refresh_pipeline(*reinterpret_cast<vulkan::VKContext *>(render_context));
+        break;
+
+    case Backend::Metal:
+        metal::refresh_pipeline(*static_cast<metal::MetalContext *>(render_context));
         break;
 
     default:
@@ -300,6 +335,10 @@ COMMAND_SET_STATE(depth_write_enable) {
         vulkan::refresh_pipeline(*reinterpret_cast<vulkan::VKContext *>(render_context));
         break;
 
+    case Backend::Metal:
+        metal::refresh_pipeline(*static_cast<metal::MetalContext *>(render_context));
+        break;
+
     default:
         REPORT_MISSING(renderer.current_backend);
         break;
@@ -324,6 +363,10 @@ COMMAND_SET_STATE(polygon_mode) {
         vulkan::refresh_pipeline(*reinterpret_cast<vulkan::VKContext *>(render_context));
         break;
 
+    case Backend::Metal:
+        metal::refresh_pipeline(*static_cast<metal::MetalContext *>(render_context));
+        break;
+
     default:
         REPORT_MISSING(renderer.current_backend);
         break;
@@ -344,6 +387,10 @@ COMMAND_SET_STATE(point_line_width) {
 
     case Backend::Vulkan:
         vulkan::sync_point_line_width(*reinterpret_cast<vulkan::VKContext *>(render_context), is_front);
+        break;
+
+    case Backend::Metal:
+        metal::sync_point_line_width(*static_cast<metal::MetalContext *>(render_context), is_front);
         break;
 
     default:
@@ -387,6 +434,11 @@ COMMAND_SET_STATE(stencil_func) {
         vulkan::sync_stencil_func(dynamic_cast<vulkan::VKContext &>(*render_context), !is_front);
         break;
 
+    case Backend::Metal:
+        metal::refresh_pipeline(*static_cast<metal::MetalContext *>(render_context));
+        metal::sync_stencil_func(*static_cast<metal::MetalContext *>(render_context), !is_front);
+        break;
+
     default:
         REPORT_MISSING(renderer.current_backend);
         break;
@@ -411,6 +463,10 @@ COMMAND_SET_STATE(stencil_ref) {
         vulkan::sync_stencil_func(dynamic_cast<vulkan::VKContext &>(*render_context), !is_front);
         break;
 
+    case Backend::Metal:
+        metal::sync_stencil_func(*static_cast<metal::MetalContext *>(render_context), !is_front);
+        break;
+
     default:
         REPORT_MISSING(renderer.current_backend);
         break;
@@ -431,6 +487,10 @@ COMMAND_SET_STATE(texture) {
     case Backend::Vulkan:
         vulkan::sync_texture(*reinterpret_cast<vulkan::VKContext *>(render_context), mem, texture_index, texture,
             config);
+        break;
+
+    case Backend::Metal:
+        metal::sync_texture(*static_cast<metal::MetalContext *>(render_context), mem, texture_index, texture, config);
         break;
 
     default:
@@ -457,6 +517,12 @@ COMMAND_SET_STATE(two_sided) {
         vulkan::sync_stencil_func(dynamic_cast<vulkan::VKContext &>(*render_context), true);
         break;
 
+    case Backend::Metal:
+        metal::refresh_pipeline(*static_cast<metal::MetalContext *>(render_context));
+        metal::sync_stencil_func(*static_cast<metal::MetalContext *>(render_context), false);
+        metal::sync_stencil_func(*static_cast<metal::MetalContext *>(render_context), true);
+        break;
+
     default:
         REPORT_MISSING(renderer.current_backend);
         break;
@@ -474,6 +540,10 @@ COMMAND_SET_STATE(cull_mode) {
 
     case Backend::Vulkan:
         vulkan::refresh_pipeline(*reinterpret_cast<vulkan::VKContext *>(render_context));
+        break;
+
+    case Backend::Metal:
+        metal::refresh_pipeline(*static_cast<metal::MetalContext *>(render_context));
         break;
 
     default:
@@ -505,6 +575,8 @@ COMMAND_SET_STATE(fragment_program_enable) {
 
     if (renderer.current_backend == Backend::Vulkan) {
         vulkan::refresh_pipeline(*reinterpret_cast<vulkan::VKContext *>(render_context));
+    } else if (renderer.current_backend == Backend::Metal) {
+        metal::refresh_pipeline(*static_cast<metal::MetalContext *>(render_context));
     }
 }
 
@@ -515,6 +587,8 @@ COMMAND_SET_STATE(visibility_buffer) {
 
     if (renderer.current_backend == Backend::Vulkan) {
         vulkan::sync_visibility_buffer(*reinterpret_cast<vulkan::VKContext *>(render_context), buffer, stride);
+    } else if (renderer.current_backend == Backend::Metal) {
+        metal::sync_visibility_buffer(*static_cast<metal::MetalContext *>(render_context), buffer, stride);
     } else {
         gl::sync_visibility_buffer(*reinterpret_cast<gl::GLContext *>(render_context), buffer, stride);
     }
@@ -528,6 +602,8 @@ COMMAND_SET_STATE(visibility_index) {
 
     if (renderer.current_backend == Backend::Vulkan) {
         vulkan::sync_visibility_index(*reinterpret_cast<vulkan::VKContext *>(render_context), enable, index, is_increment);
+    } else if (renderer.current_backend == Backend::Metal) {
+        metal::sync_visibility_index(*static_cast<metal::MetalContext *>(render_context), enable, index, is_increment);
     } else {
         gl::sync_visibility_index(*reinterpret_cast<gl::GLContext *>(render_context), enable, index, is_increment);
     }

@@ -19,22 +19,24 @@
 
 #include <renderer/frame_host.h>
 
+#include <SDL3/SDL_metal.h>
 #include <SDL3/SDL_video.h>
 
 #include <utility>
 
 namespace sdl_frontend {
 
-// Lets the renderer draw in an SDL window: Vulkan surfaces from SDL, or its OpenGL context
+// Lets the renderer draw in an SDL window: Vulkan surfaces from SDL, its OpenGL context, or its Metal view
 class FrameHost final : public renderer::FrameHost, public renderer::VulkanSurfaceProvider {
 public:
-    FrameHost(SDL_Window *window, SDL_GLContext *gl_context);
+    FrameHost(SDL_Window *window, SDL_GLContext *gl_context, SDL_MetalView *metal_view = nullptr);
 
     renderer::DisplayHandle handle() const override;
     const renderer::VulkanSurfaceProvider *vulkan_surface_provider() const override;
     std::vector<const char *> instance_extensions() const override;
     VkSurfaceKHR create_surface(VkInstance instance) const override;
     void destroy_surface(VkInstance instance, VkSurfaceKHR surface) const override;
+    void *metal_view() const override;
     int drawable_width() const override;
     int drawable_height() const override;
     std::vector<std::string> font_dirs() const override;
@@ -52,6 +54,7 @@ private:
 
     SDL_Window *window = nullptr;
     SDL_GLContext *gl_context = nullptr;
+    SDL_MetalView *metal_view_ = nullptr;
 };
 
 } // namespace sdl_frontend

@@ -29,9 +29,15 @@
 
 namespace sdl_frontend {
 
-FrameHost::FrameHost(SDL_Window *window, SDL_GLContext *gl_context)
+FrameHost::FrameHost(SDL_Window *window, SDL_GLContext *gl_context, SDL_MetalView *metal_view)
     : window(window)
-    , gl_context(gl_context) {
+    , gl_context(gl_context)
+    , metal_view_(metal_view) {
+}
+
+void *FrameHost::metal_view() const {
+    // an NSView/UIView whose layer is a CAMetalLayer, made by SDL_Metal_CreateView
+    return metal_view_ ? *metal_view_ : nullptr;
 }
 
 renderer::DisplayHandle FrameHost::handle() const {
