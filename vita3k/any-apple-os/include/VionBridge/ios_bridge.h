@@ -94,6 +94,11 @@ using FirmwareProgressCallback = void (*)(uint32_t /* progress */, void * /* con
 std::string install_firmware(std::string path, FirmwareProgressCallback callback, void *context);
 bool firmware_installed(void);
 std::string firmware_version(void);
+bool packages_installed(void);
+
+bool fonts_installed();
+bool main_firmware_installed();
+bool preins_installed();
 
 PackageHeader get_package_header(std::string path, void *context);
 std::string get_package_title();

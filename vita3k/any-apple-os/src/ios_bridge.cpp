@@ -263,14 +263,31 @@ std::string install_firmware(std::string path, FirmwareProgressCallback callback
 
 bool firmware_installed(void) {
     auto inst = app::has_firmware_installed(emuenv_state);
-    LOG_INFO("installed = {}", inst);
     return inst;
 }
 
-std::string firmware_version(void) {
+bool packages_installed(void) {
+    auto state = app::get_firmware_state(emuenv_state);
+    return state.font_package && state.main_firmware && state.preinstalled_package;
+}
+
+bool fonts_installed() {
+    auto state = app::get_firmware_state(emuenv_state);
+    return state.font_package;
+}
+
+bool main_firmware_installed() {
+    auto state = app::get_firmware_state(emuenv_state);
+    return state.main_firmware;
+}
+
+bool preins_installed() {
+    auto state = app::get_firmware_state(emuenv_state);
+    return state.preinstalled_package;
+}
+
+std::string firmware_version() {
     const std::string fw = get_installed_firmware_version(emuenv_state.vita_fs_path);
-    LOG_INFO("version = {}", fw.c_str());
-    
     if (fw.empty())
         return "No Firmware";
     else
