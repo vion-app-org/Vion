@@ -30,12 +30,20 @@
 #include <overlay/pause_overlay.h>
 #include <overlay/perf_overlay.h>
 #include <overlay/shader_compile_notice.h>
+#include <overlay/touch_cursor.h>
 #include <renderer/gl/state.h>
 #include <renderer/gl/types.h>
 #include <renderer/vulkan/functions.h>
 
 #include <gxm/functions.h>
 #include <util/log.h>
+
+#ifdef __ANDROID__
+#include <util/android_driver.h>
+#ifdef USE_ADRENO_TOOLS
+#include <adrenotools/driver.h>
+#endif
+#endif
 
 namespace renderer {
 
@@ -92,6 +100,18 @@ void State::update_overlays() {
                 overlay_manager->remove<overlay::shader_compile_notice>();
                 m_shaders_compiled_count = 0;
             }
+        }
+    }
+
+    // Right stick touch pointer
+    {
+        auto cursor = overlay_manager->get<overlay::touch_cursor>();
+        if (stick_cursor_visible) {
+            if (!cursor)
+                cursor = overlay_manager->create<overlay::touch_cursor>();
+            cursor->update(stick_cursor_x, stick_cursor_y, stick_cursor_pressed, stick_cursor_rear);
+        } else if (cursor) {
+            overlay_manager->remove<overlay::touch_cursor>();
         }
     }
 
@@ -200,6 +220,16 @@ void State::init_overlay_font_dirs() {
     for (const auto &d : overlay::fontmgr::get_system_font_dirs())
         LOG_DEBUG("  system font dir: {}", d);
 }
+
+#ifdef __ANDROID__
+void State::set_turbo_mode(bool set) {
+#ifdef USE_ADRENO_TOOLS
+    if (android_driver::can_adrenotools_use_kgsl()) {
+        adrenotools_set_turbo(set);
+    }
+#endif
+}
+#endif
 
 void set_depth_bias(State &state, Context *ctx, bool is_front, int factor, int units) {
     renderer::add_state_set_command(ctx, renderer::GXMState::DepthBias, is_front, factor, units);
@@ -310,26 +340,17 @@ NoCpuReadSync::~NoCpuReadSync() {
     --cpu_read_sync_suppressed;
 }
 
+bool can_wait_for_renderer(const State &state) {
+    return !is_renderer_thread() && cpu_read_sync_suppressed == 0 && !state.render_abort.load(std::memory_order_relaxed);
+}
+
 void sync_surface_for_cpu_read(State &state, Address address) {
-    if (is_renderer_thread() || cpu_read_sync_suppressed > 0 || state.current_backend != Backend::Vulkan
-        || !state.features.enable_memory_mapping || state.disable_surface_sync || state.render_abort.load(std::memory_order_relaxed))
+    if (!can_wait_for_renderer(state))
         return;
 
-    // The command and the callback it pushes share the promise, so it outlives this call when it stops
-    // waiting because of an abort. The command owns the holder, which only exists to pass the pointer, once
-    // it is submitted: its handler frees it, or destroy_command_payload if it is never handled.
-    auto promise = std::make_shared<std::promise<void>>();
-    std::future<void> done = promise->get_future();
-    auto *holder = new std::shared_ptr<std::promise<void>>(promise);
-    const int result = renderer::send_single_command(state, nullptr, renderer::CommandOpcode::SyncSurfaceForCpuRead, true, address, holder);
-    if (result < 0) {
-        // Only a command that wasn't submitted still belongs to this call
-        if (result == CommandErrorArgumentsTooLarge)
-            delete holder;
-        return;
-    }
-
-    // The command only starts the sync, which ends when the wait thread gets to the callback it pushed
+    // Not a command, since the next one in the queue may wait for this thread
+    const std::future<void> done = state.cpu_read_watch.request_store(address);
+    state.command_buffer_queue.wake();
     while (done.wait_for(std::chrono::milliseconds(100)) != std::future_status::ready) {
         if (state.render_abort.load(std::memory_order_relaxed))
             return;

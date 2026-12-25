@@ -18,6 +18,8 @@
 #include <renderer/functions.h>
 
 #include <renderer/profile.h>
+#include <renderer/surface_layout.h>
+#include <renderer/surface_tracking.h>
 #include <renderer/texture_cache.h>
 
 #include <gxm/functions.h>
@@ -354,6 +356,16 @@ uint32_t texture_source_size(const SceGxmTexture &texture) {
 
     return size;
 }
+
+void finish_writes_to_texture(State &state, MemState &mem, const SceGxmTexture &texture) {
+    const Address data = texture.data_addr << 2;
+    finish_writes_to(state, mem, data, data + texture_source_size(texture));
+    const SceGxmTextureBaseFormat format = gxm::get_base_format(gxm::get_format(texture));
+    if (gxm::is_paletted_format(format)) {
+        const Address palette = texture.palette_addr << 6;
+        finish_writes_to(state, mem, palette, palette + (format == SCE_GXM_TEXTURE_BASE_FORMAT_P4 ? 16 : 256) * sizeof(uint32_t));
+    }
+}
 } // namespace texture
 
 using namespace texture;
@@ -633,12 +645,12 @@ void TextureCache::upload_texture(const SceGxmTexture &gxm_texture, MemState &me
             if (is_swizzled && (gxm::is_bcn_format(base_format) || gxm::is_etc_format(base_format)))
                 // just unswizzle the blocks
                 resolve_z_order_compressed_texture(base_format, texture_pixels_lineared.data(), pixels, pixels_per_stride, memory_height);
-            else if (is_swizzled)
-                swizzled_texture_to_linear_texture(texture_pixels_lineared.data(), static_cast<const uint8_t *>(pixels), pixels_per_stride, memory_height,
-                    static_cast<std::uint8_t>(bpp));
-            else
-                tiled_texture_to_linear_texture(texture_pixels_lineared.data(), static_cast<const uint8_t *>(pixels), pixels_per_stride, memory_height,
-                    static_cast<std::uint8_t>(bpp));
+            else if (bpp % 8 == 0) {
+                const layout::Image image{ is_swizzled ? layout::Type::Swizzled : layout::Type::Tiled, pixels_per_stride, memory_height,
+                    pixels_per_stride, bpp / 8 };
+                layout::to_linear(image, static_cast<const uint8_t *>(pixels), texture_pixels_lineared.data(), pixels_per_stride * (bpp / 8),
+                    { 0, 0, pixels_per_stride, memory_height });
+            }
 
             pixels = texture_pixels_lineared.data();
         }

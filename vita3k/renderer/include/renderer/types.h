@@ -18,6 +18,7 @@
 #pragma once
 
 #include <gxm/types.h>
+#include <renderer/color_store.h>
 #include <renderer/commands.h>
 #include <renderer/gxm_types.h>
 #include <shader/spirv_recompiler.h>
@@ -27,6 +28,7 @@
 #include <array>
 #include <bitset>
 #include <map>
+#include <optional>
 #include <vector>
 
 static constexpr auto DEFAULT_RES_WIDTH = 960;
@@ -109,6 +111,7 @@ struct GxmStencilStateValues {
 
 // we hash the first part of this state as a key for the pipeline cache in vulkan
 struct GxmRecordState {
+    // The shaders translated for the programs and textures, see update_shader_hashes
     Sha256Hash vertex_program_hash;
     Sha256Hash fragment_program_hash;
 
@@ -147,7 +150,7 @@ struct GxmRecordState {
     Ptr<SceGxmFragmentProgram> fragment_program;
     Ptr<SceGxmVertexProgram> vertex_program;
 
-    SceGxmColorSurface color_surface;
+    SceGxmColorSurface color_surface{};
     SceGxmDepthStencilSurface depth_stencil_surface;
 
     bool viewport_flat = false;
@@ -197,6 +200,9 @@ inline bool may_store_to_memory(const GxmRecordState &record, const MemState &me
 struct Context {
     RenderTarget *current_render_target{};
     GxmRecordState record;
+    // The depth and stencil samples that the scene stores to guest memory
+    std::array<std::optional<SurfaceDesc>, 2> stored_samples;
+    bool scene_has_draws = false;
 
     CommandList command_list;
     CommandAllocFunc alloc_func;
@@ -235,7 +241,7 @@ struct VertexProgram : ShaderProgram {
     shader::usse::AttributeInformationMap attribute_infos;
 };
 
-// A program of the shader cache manifest, shared by both backends. The hashes are those of the gxp programs.
+// A program of the shader cache manifest, shared by both backends. The hashes are those of update_shader_hashes.
 struct ShadersHash {
     // OpenGL only: the variant of the program which writes the window depth (see shader::Hints::gl_depth_replacement)
     static constexpr uint32_t GL_DEPTH_REPLACEMENT = 1 << 0;
@@ -253,6 +259,9 @@ struct RenderTarget {
     bool has_macroblock_sync;
     // a scene of this render target without color surface read the fragment color back in a way that can affect depth or stencil
     bool color_observed_without_surface = false;
+    // In guest pixels, whatever the resolution multiplier is
+    uint16_t guest_width;
+    uint16_t guest_height;
     uint16_t macroblock_width;
     uint16_t macroblock_height;
     virtual ~RenderTarget() = default;

@@ -99,11 +99,11 @@ void sync_texture(VKContext &context, MemState &mem, std::size_t index, SceGxmTe
         return;
     }
 
-    if (index >= SCE_GXM_MAX_TEXTURE_UNITS) {
-        // Vertex textures
-        context.shader_hints.vertex_textures[index - SCE_GXM_MAX_TEXTURE_UNITS] = format;
-    } else {
-        context.shader_hints.fragment_textures[index] = format;
+    SceGxmTextureFormat &hint = is_vertex ? context.shader_hints.vertex_textures[index - SCE_GXM_MAX_TEXTURE_UNITS] : context.shader_hints.fragment_textures[index];
+    if (hint != format) {
+        // the shaders may differ
+        hint = format;
+        context.refresh_pipeline = true;
     }
 
     std::optional<TextureLookupResult> lookup_result = std::nullopt;
@@ -116,13 +116,15 @@ void sync_texture(VKContext &context, MemState &mem, std::size_t index, SceGxmTe
     const bool point_sampled = (texture.mag_filter == SCE_GXM_TEXTURE_FILTER_POINT)
         && ((texture.texture_type() == SCE_GXM_TEXTURE_LINEAR_STRIDED) || (texture.min_filter == SCE_GXM_TEXTURE_FILTER_POINT));
 
-    if (renderer::texture::convert_base_texture_format_to_base_color_format(base_format, format_target_of_texture)) {
-        // try to retrieve it from the color surface cache
-        lookup_result = context.state.surface_cache.retrieve_color_surface_as_texture(texture, format_target_of_texture, &texture_viewport, point_sampled);
+    const TextureSource source = context.state.surface_writes.find_source(context.state, describe_texture(texture));
+    if (source.color && renderer::texture::convert_base_texture_format_to_base_color_format(base_format, format_target_of_texture)) {
+        lookup_result = context.state.surface_cache.retrieve_color_surface_as_texture(source.color, texture, format_target_of_texture, &texture_viewport, point_sampled);
     }
 
     bool is_depth_surface = false;
-    if (!lookup_result.has_value() && is_depth_stencil_compatible_format(base_format, is_depth_surface)) {
+    if (!lookup_result.has_value() && source.depth_stencil && is_depth_stencil_compatible_format(base_format, is_depth_surface)
+        // The host stencil can only be sampled as integers. With surface sync guest memory has it.
+        && (is_depth_surface || context.state.disable_surface_sync)) {
         // Try to retrieve depth/stencil cache
         lookup_result = context.state.surface_cache.retrieve_depth_stencil_as_texture(texture, &texture_viewport);
     }
@@ -140,6 +142,7 @@ void sync_texture(VKContext &context, MemState &mem, std::size_t index, SceGxmTe
         // surfaces have a single level
         context.state.texture_cache.cache_and_bind_sampler(texture, is_depth_surface, false);
     } else {
+        renderer::texture::finish_writes_to_texture(context.state, mem, texture);
         context.state.texture_cache.cache_and_bind_texture(texture, mem);
         auto &image = context.state.texture_cache.current_texture->texture;
         lookup_result = TextureLookupResult{
@@ -179,15 +182,15 @@ void sync_texture(VKContext &context, MemState &mem, std::size_t index, SceGxmTe
     }
 }
 
-void VKTextureCache::prepare_staging_buffer(bool is_configure) {
-    assert(!is_texture_transfer_ready);
+TextureStagingBuffer &VKTextureCache::take_staging_buffer(uint32_t size) {
     VKContext *context = reinterpret_cast<VKContext *>(state.context);
 
     TextureStagingBuffer *staging_buffer = &staging_buffers[staging_idx];
     // some textures must be 16-bytes aligned, and staging_buffer->buffer.size is 16-bytes aligned
     staging_buffer->used_so_far = align(staging_buffer->used_so_far, 16);
     // we can keep using the same buffer as before if we are in the same scene and there is enough memory left
-    bool use_previous_buffer = (current_scene_timestamp == staging_buffer->scene_timestamp) && (staging_buffer->buffer.size - staging_buffer->used_so_far) >= current_texture->memory_needed;
+    // the 16-byte alignment can put used_so_far past the end
+    const bool use_previous_buffer = (current_scene_timestamp == staging_buffer->scene_timestamp) && staging_buffer->buffer.size >= static_cast<vk::DeviceSize>(staging_buffer->used_so_far) + size;
 
     if (!use_previous_buffer) {
         staging_idx = (staging_idx + 1) % NB_TEXTURE_STAGING_BUFFERS;
@@ -221,7 +224,6 @@ void VKTextureCache::prepare_staging_buffer(bool is_configure) {
             if (result != vk::Result::eSuccess) {
                 LOG_ERROR("Could not wait for fences.");
                 assert(false);
-                return;
             }
             state.device.resetFences(current_fence);
 
@@ -242,29 +244,35 @@ void VKTextureCache::prepare_staging_buffer(bool is_configure) {
             if (result != vk::Result::eSuccess) {
                 LOG_ERROR("Could not wait for fences.");
                 assert(false);
-                return;
             }
             last_waited_scene = staging_buffer->scene_timestamp;
         }
     }
 
     // then we can use the buffer
-    cmd_buffer = context->prerender_cmd;
     if (!use_previous_buffer) {
         staging_buffer->scene_timestamp = current_scene_timestamp;
         staging_buffer->frame_timestamp = state.frame_timestamp;
         staging_buffer->waiting_fence = current_fence;
         staging_buffer->used_so_far = 0;
 
-        if (staging_buffer->buffer.size < current_texture->memory_needed) {
+        if (staging_buffer->buffer.size < size) {
             // we need to create a bigger buffer
             // destroy the previous one if there is, no need to defer destroy it as we know it is no longer being used
             staging_buffer->buffer.destroy();
 
-            staging_buffer->buffer.size = current_texture->memory_needed;
-            staging_buffer->buffer.init_buffer(vk::BufferUsageFlagBits::eTransferSrc, vkutil::vma_mapped_alloc);
+            staging_buffer->buffer.size = size;
+            staging_buffer->buffer.init_buffer(vk::BufferUsageFlagBits::eTransferSrc, vkutil::vma_staging_alloc);
         }
     }
+
+    return *staging_buffer;
+}
+
+void VKTextureCache::prepare_staging_buffer(bool is_configure) {
+    assert(!is_texture_transfer_ready);
+    take_staging_buffer(current_texture->memory_needed);
+    cmd_buffer = static_cast<VKContext *>(state.context)->prerender_cmd;
 
     // now the transition
     vk::ImageSubresourceRange range{
