@@ -150,14 +150,56 @@ endmacro(get_boost)
 
 get_boost()
 
+# The slice of an iOS xcframework that matches the SDK being built: the device slice (ios-arm64) or the
+# simulator slice (ios-arm64-simulator, ios-arm64_x86_64-simulator).
+function(vion_xcframework_slice xcframework out)
+	if(CMAKE_OSX_SYSROOT STREQUAL "iphonesimulator" OR CMAKE_OSX_SYSROOT MATCHES "iPhoneSimulator")
+		file(GLOB slices LIST_DIRECTORIES true "${xcframework}/ios-*-simulator")
+	else()
+		file(GLOB slices LIST_DIRECTORIES true "${xcframework}/ios-arm64*")
+		list(FILTER slices EXCLUDE REGEX "-(simulator|maccatalyst)$")
+	endif()
+	list(LENGTH slices count)
+	if(NOT count EQUAL 1)
+		message(FATAL_ERROR "${xcframework}: expected one iOS slice for ${CMAKE_OSX_SYSROOT}, found ${count}")
+	endif()
+	set(${out} "${slices}" PARENT_SCOPE)
+endfunction()
+
+# iOS and iPadOS: use the host app's FFmpeg instead of the prebuilt one Vion downloads. The folder holds
+# libavcodec.xcframework, libavformat.xcframework and the rest as dynamic frameworks, such as Folium's
+# Dependencies/FFmpeg. An app can embed only one libavcodec.framework, so Vion has to use the one the app ships;
+# the app links and embeds them.
+set(VION_FFMPEG_DIR "" CACHE PATH "iOS: folder of FFmpeg xcframeworks to use instead of the prebuilt ones (the app links and embeds them)")
+
+# iOS and iPadOS: use the host app's SDL3.xcframework (a dynamic SDL3.framework, such as the one Folium embeds)
+# instead of building SDL into the bridge. An app can only hold one SDL: a second copy duplicates SDL's
+# Objective-C classes ("Class SDL_UIKitWindowData is implemented in both ...") and runs two SDL instances.
+# The bridge then leaves its SDL calls to the app's link, so the app must link and embed that framework.
+set(VION_SDL3_XCFRAMEWORK "" CACHE PATH "iOS: SDL3.xcframework to use instead of building SDL (the app links and embeds it)")
+set(vita3k_sdl3_find_args "")
+if(IOS AND VION_SDL3_XCFRAMEWORK)
+	vion_xcframework_slice("${VION_SDL3_XCFRAMEWORK}" sdl3_slice)
+	if(NOT EXISTS "${sdl3_slice}/SDL3.framework/CMake/SDL3Config.cmake")
+		message(FATAL_ERROR "VION_SDL3_XCFRAMEWORK: ${sdl3_slice}/SDL3.framework has no CMake package files")
+	endif()
+	message(STATUS "Using SDL3 from ${sdl3_slice}/SDL3.framework")
+	set(VITA3K_USE_SYSTEM_SDL ON)
+	set(vita3k_sdl3_find_args PATHS "${sdl3_slice}/SDL3.framework/CMake" NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
+endif()
+
 option(VITA3K_USE_SYSTEM_SDL "Use the SDL3 version in the system instead of building the one included with Vita3K" OFF)
 
 if(VITA3K_USE_SYSTEM_SDL)
-	find_package(SDL3 3.4 REQUIRED CONFIG)
+	find_package(SDL3 3.4 REQUIRED CONFIG ${vita3k_sdl3_find_args})
 endif()
 
 if(APPLE)
 	option(VITA3K_USE_SYSTEM_MOLTENVK "Use the MoltenVK version in the system instead of downloading the prebuilt one" OFF)
+	if(IOS)
+		# Link MoltenVK statically on iOS and iPadOS, so the host app does not embed a MoltenVK framework.
+		option(VITA3K_STATIC_MOLTENVK "Use the static MoltenVK xcframework on iOS and iPadOS" ON)
+	endif()
 endif()
 
 if(WIN32)

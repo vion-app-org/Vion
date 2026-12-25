@@ -61,9 +61,19 @@ if(WIN32)
 	target_link_libraries(renderer PRIVATE opengl32)
 endif()
 
-if(APPLE AND NOT IOS)
+if(IOS AND VITA3K_STATIC_MOLTENVK)
+	# There is no MoltenVK dylib for the Vulkan dynamic loader to open, so the renderer
+	# takes vkGetInstanceProcAddr straight from the statically linked MoltenVK.
+	target_compile_definitions(renderer PRIVATE VITA3K_STATIC_MOLTENVK)
+endif()
+
+if(APPLE)
 	target_sources(renderer PRIVATE src/vulkan/metal_layer.mm)
-	target_link_libraries(renderer PRIVATE "-framework QuartzCore" "-framework Cocoa")
+	if (IOS)
+		target_link_libraries(renderer PRIVATE "-framework QuartzCore" "-framework MetalKit")
+	else()
+		target_link_libraries(renderer PRIVATE "-framework QuartzCore" "-framework Cocoa")
+	endif()
 endif()
 
 if(X11_FOUND)
