@@ -16,12 +16,17 @@
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
 #include <cpu/disasm/functions.h>
+#include <cpu/impl/interpreter_cpu.h>
+#ifndef VITA3K_NO_JIT
 #include <cpu/impl/dynarmic_cpu.h>
+#endif
 #include <cpu/state.h>
 #include <mem/ptr.h>
+#include <util/log.h>
 #include <util/types.h>
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <memory>
 #include <string>
@@ -31,8 +36,40 @@ CPUState::CPUState(MemState &mem, SceUID thread_id, std::size_t processor_id)
     , mem(mem)
     , processor_id(processor_id) {}
 
+#ifdef VITA3K_NO_JIT
+static std::atomic<CPUBackend> selected_backend{ CPUBackend::interpreter };
+#else
+static std::atomic<CPUBackend> selected_backend{ CPUBackend::dynarmic };
+#endif
+
+bool cpu_backend_jit_available() {
+#ifdef VITA3K_NO_JIT
+    return false;
+#else
+    return true;
+#endif
+}
+
+void set_cpu_backend(CPUBackend backend) {
+    // Without the JIT there is only the interpreter
+    selected_backend = cpu_backend_jit_available() ? backend : CPUBackend::interpreter;
+}
+
+CPUBackend get_cpu_backend() {
+    return selected_backend;
+}
+
 CPUStatePtr init_cpu(bool cpu_opt, SceUID thread_id, std::size_t processor_id, MemState &mem) {
-    CPUStatePtr cpu = std::make_unique<DynarmicCPU>(mem, thread_id, processor_id, cpu_opt);
+    CPUStatePtr cpu;
+#ifndef VITA3K_NO_JIT
+    if (selected_backend == CPUBackend::dynarmic)
+        cpu = std::make_unique<DynarmicCPU>(mem, thread_id, processor_id, cpu_opt);
+    else
+#endif
+        cpu = std::make_unique<InterpreterCPU>(mem, thread_id, processor_id);
+
+    LOG_INFO("selected backend = {}", (uint8_t)selected_backend.load());
+
     if (!init(cpu->disasm))
         return nullptr;
     return cpu;

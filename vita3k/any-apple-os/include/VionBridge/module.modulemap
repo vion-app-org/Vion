@@ -1,0 +1,5 @@
+module VionBridge {
+    header "ios_bridge.h"
+    requires cplusplus
+    export *
+}
