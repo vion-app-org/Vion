@@ -210,7 +210,7 @@ void initialize_folders(std::string document_directory) {
     Config config;
 
     const int argc = 1;
-    char argv0[] = "Vion";
+    char argv0[] = "Fig";
     char *argv[] = { argv0 };
     if (auto exit_code = config::init_config(config, argc, argv, root_paths, false); exit_code > ExitCode::Success)
         printf("config init failed: %i\n", exit_code);
