@@ -29,31 +29,6 @@
 
 namespace renderer::vulkan {
 
-// return if this format can be used to read a depth stencil buffer
-// Only return the formats we support and make sense for now
-// (technically we can read a D24S8 or D32 as R8R8R8R8, but it is not implemented
-// yet and no game I am aware of does it)
-static bool is_depth_stencil_compatible_format(SceGxmTextureBaseFormat format, bool &can_be_depth) {
-    switch (format) {
-        // D16 format
-    case SCE_GXM_TEXTURE_BASE_FORMAT_U16:
-        // D32 format
-    case SCE_GXM_TEXTURE_BASE_FORMAT_F32:
-        // D32M format
-    case SCE_GXM_TEXTURE_BASE_FORMAT_F32M:
-        // D24S8 format
-    case SCE_GXM_TEXTURE_BASE_FORMAT_X8U24:
-        can_be_depth = true;
-        [[fallthrough]];
-        // 8bit stencil
-    case SCE_GXM_TEXTURE_BASE_FORMAT_U8:
-    case SCE_GXM_TEXTURE_BASE_FORMAT_S8:
-        return true;
-    default:
-        return false;
-    }
-}
-
 VKTextureCache::VKTextureCache(VKState &state)
     : state(state) {}
 
@@ -112,21 +87,21 @@ void sync_texture(VKContext &context, MemState &mem, std::size_t index, SceGxmTe
 
     TextureViewport texture_viewport{};
 
+    renderer::texture::remove_unused_filters(texture);
     // linear strided textures use the mag filter as the min filter too
     const bool point_sampled = (texture.mag_filter == SCE_GXM_TEXTURE_FILTER_POINT)
         && ((texture.texture_type() == SCE_GXM_TEXTURE_LINEAR_STRIDED) || (texture.min_filter == SCE_GXM_TEXTURE_FILTER_POINT));
 
-    const TextureSource source = context.state.surface_writes.find_source(context.state, describe_texture(texture));
+    const TextureSource source = context.state.surface_writes.find_source(context.state, texture);
     if (source.color && renderer::texture::convert_base_texture_format_to_base_color_format(base_format, format_target_of_texture)) {
         lookup_result = context.state.surface_cache.retrieve_color_surface_as_texture(source.color, texture, format_target_of_texture, &texture_viewport, point_sampled);
     }
 
     bool is_depth_surface = false;
-    if (!lookup_result.has_value() && source.depth_stencil && is_depth_stencil_compatible_format(base_format, is_depth_surface)
-        // The host stencil can only be sampled as integers. With surface sync guest memory has it.
-        && (is_depth_surface || context.state.disable_surface_sync)) {
+    if (!lookup_result.has_value() && (source.depth || source.stencil)) {
         // Try to retrieve depth/stencil cache
-        lookup_result = context.state.surface_cache.retrieve_depth_stencil_as_texture(texture, &texture_viewport);
+        is_depth_surface = source.depth != 0;
+        lookup_result = context.state.surface_cache.retrieve_depth_stencil_as_texture(source, texture, &texture_viewport);
     }
 
     if (!is_vertex) {
@@ -303,15 +278,7 @@ bool VKTextureCache::init(const bool hashless_texture_cache, const fs::path &tex
 
     // check for linear filtering on depth support
     const vk::FormatProperties depth_linear = state.physical_device.getFormatProperties(state.deep_stencil_use);
-    const vk::FormatProperties x8d24_support = state.physical_device.getFormatProperties(vk::Format::eX8D24UnormPack32);
     support_depth_linear_filtering = static_cast<bool>(depth_linear.optimalTilingFeatures & vk::FormatFeatureFlagBits::eSampledImageFilterLinear);
-    support_x8d24 = static_cast<bool>(x8d24_support.optimalTilingFeatures & vk::FormatFeatureFlagBits::eDepthStencilAttachment);
-
-    // other format
-    const vk::FormatProperties e5rgb9_support = state.physical_device.getFormatProperties(vk::Format::eE5B9G9R9UfloatPack32);
-    const vk::FormatProperties a2rgb10_support = state.physical_device.getFormatProperties(vk::Format::eA2R10G10B10UnormPack32);
-    support_e5rgb9 = static_cast<bool>(e5rgb9_support.optimalTilingFeatures & vk::FormatFeatureFlagBits::eSampledImage);
-    support_a2rgb10 = static_cast<bool>(a2rgb10_support.optimalTilingFeatures & vk::FormatFeatureFlagBits::eSampledImage);
 
     // TODO: PVRTC is mapped to RGBA8, so keep software decoding until native PVRTC formats are mapped.
     support_pvrt = false;

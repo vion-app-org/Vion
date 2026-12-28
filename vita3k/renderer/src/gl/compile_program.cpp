@@ -917,7 +917,6 @@ SharedGLObject compile_program(GLState &renderer, GLContext &context, const GxmR
     // of compile it again.
 
     // update the hints
-    context.shader_hints.color_format = state.color_surface.colorFormat;
     context.shader_hints.attributes = &vertex_program_gxm.attributes;
 
     // the fragment shaders skip the per-pixel tests that may discard until the game needs them

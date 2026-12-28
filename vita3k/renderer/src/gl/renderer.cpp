@@ -429,17 +429,20 @@ bool create(GLState &state, std::unique_ptr<RenderTarget> &rt, const SceGxmRende
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 
+    // A color surface without downscale has a pixel for each sample, and the framebuffer is as large as its smallest attachment
+    const int sample_scale = params.multisampleMode == SCE_GXM_MULTISAMPLE_4X ? 2 : 1;
+    const GLsizei samples_width = static_cast<GLsizei>(params.width * sample_scale * state.res_multiplier);
+    const GLsizei samples_height = static_cast<GLsizei>(params.height * sample_scale * state.res_multiplier);
     glBindTexture(GL_TEXTURE_2D, render_target->attachments[1]);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH32F_STENCIL8, render_target->width, render_target->height, 0, GL_DEPTH_STENCIL, GL_FLOAT_32_UNSIGNED_INT_24_8_REV, nullptr);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH32F_STENCIL8, samples_width, samples_height, 0, GL_DEPTH_STENCIL, GL_FLOAT_32_UNSIGNED_INT_24_8_REV, nullptr);
 
     if (state.features.use_mask_bit) {
         render_target->masktexture.init(glGenTextures, glDeleteTextures);
         glBindTexture(GL_TEXTURE_2D, render_target->masktexture[0]);
         // we need to make the masktexture format immutable, otherwise image load operations
         // won't work on mesa drivers
-        const uint16_t mask_scale = (params.multisampleMode == SCE_GXM_MULTISAMPLE_4X) ? 2 : 1;
-        render_target->mask_width = render_target->width * mask_scale;
-        render_target->mask_height = render_target->height * mask_scale;
+        render_target->mask_width = static_cast<uint16_t>(samples_width);
+        render_target->mask_height = static_cast<uint16_t>(samples_height);
         glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, render_target->mask_width, render_target->mask_height);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -530,9 +533,8 @@ void set_context(GLState &state, GLContext &context, MemState &mem, const GLRend
         state, mem, color_surface_fin, ds_surface_fin, &current_color_attachment_handle, &current_ds_attachment_handle);
     context.current_color_attachment = current_color_attachment_handle;
     context.current_ds_attachment = current_ds_attachment_handle;
-    // with macroblock sync, each macroblock is written to memory before the next one is rendered
     const bool macroblock_sync = context.render_target && context.render_target->has_macroblock_sync;
-    state.surface_cache.begin_scene(macroblock_sync ? Ptr<void>() : context.record.color_surface.data);
+    state.surface_cache.begin_scene(context.record.color_surface.data, macroblock_sync);
     context.self_sampling_indices.clear();
     context.self_sampling_mipmap_units = 0;
 
@@ -555,10 +557,7 @@ void set_context(GLState &state, GLContext &context, MemState &mem, const GLRend
         sync_mask(state, context, mem);
 
     context.state_cache.invalidate();
-    // TODO: Take request to force load from given memory
     // Sync depth/stencil based on depth stencil surface.
-    if (ds_surface_fin && !state.surface_cache.begin_depth_stencil_scene(*ds_surface_fin))
-        context.record.depth_stencil_surface.force_load = 0;
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_STENCIL_TEST);
     // A scene without draws leaves them as they are
@@ -583,8 +582,16 @@ struct ReadbackFormat {
     HostPixels pixels;
 };
 
-static std::optional<ReadbackFormat> get_readback_format(SceGxmColorBaseFormat format) {
-    switch (format) {
+static std::optional<ReadbackFormat> get_readback_format(SceGxmColorFormat format) {
+    const SceGxmColorBaseFormat base_format = gxm::get_base_format(format);
+    if (const SceGxmColorBaseFormat image_format = get_image_format(format); image_format != base_format) {
+        std::optional<ReadbackFormat> readback = get_readback_format(static_cast<SceGxmColorFormat>(image_format));
+        if (readback)
+            readback->pixels = can_store_color_surface(format, HostPixels::Rgba8) ? HostPixels::Rgba8 : HostPixels::Rg16;
+        return readback;
+    }
+
+    switch (base_format) {
     case SCE_GXM_COLOR_BASE_FORMAT_U8:
         return ReadbackFormat{ GL_RED, GL_UNSIGNED_BYTE, HostPixels::Guest };
     case SCE_GXM_COLOR_BASE_FORMAT_U8U8:
@@ -600,7 +607,7 @@ static std::optional<ReadbackFormat> get_readback_format(SceGxmColorBaseFormat f
     case SCE_GXM_COLOR_BASE_FORMAT_U8U3U3U2:
         return ReadbackFormat{ GL_RGBA, GL_UNSIGNED_BYTE, HostPixels::Rgba8 };
     case SCE_GXM_COLOR_BASE_FORMAT_U2U10U10U10:
-        return ReadbackFormat{ GL_BGRA, GL_UNSIGNED_INT_2_10_10_10_REV, HostPixels::Guest };
+        return ReadbackFormat{ GL_RGBA, GL_UNSIGNED_INT_2_10_10_10_REV, HostPixels::Guest };
     case SCE_GXM_COLOR_BASE_FORMAT_F11F11F10:
         return ReadbackFormat{ GL_RGB, GL_UNSIGNED_INT_10F_11F_11F_REV, HostPixels::Guest };
     case SCE_GXM_COLOR_BASE_FORMAT_F16:
@@ -673,7 +680,7 @@ std::optional<SurfaceStore> GLState::start_color_store(GLuint texture, const Sur
         return std::nullopt;
 
     const SceGxmColorBaseFormat base_format = gxm::get_base_format(surface.format);
-    const std::optional<ReadbackFormat> readback_format = get_readback_format(base_format);
+    const std::optional<ReadbackFormat> readback_format = get_readback_format(surface.format);
     if (!readback_format) {
         LOG_ERROR_ONCE("Color format not implemented: {}, report this to developer", fmt::underlying(surface.format));
         return std::nullopt;
@@ -705,7 +712,7 @@ std::optional<SurfaceStore> GLState::start_color_store(GLuint texture, const Sur
 
     if (res_multiplier != 1.0f) {
         // scale on the GPU so that only the guest-sized image is read back
-        const GLenum internal_format = read_raw ? color::get_raw_store_internal_type(base_format) : color::translate_internal_format(base_format);
+        const GLenum internal_format = read_raw ? color::get_raw_store_internal_type(base_format) : color::translate_internal_format(get_image_format(surface.format));
         const GLuint scaled = get_downscale_target(surface.width, surface.height, internal_format).framebuffer;
         GLint previous_draw_framebuffer = 0;
         glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previous_draw_framebuffer);
@@ -769,7 +776,7 @@ std::optional<SurfaceStore> GLState::start_samples_store(const SurfaceDesc &surf
         glBindFramebuffer(GL_READ_FRAMEBUFFER, scaled);
     }
 
-    SurfaceStore store{ .surface = surface };
+    SurfaceStore store{ .surface = surface, .tracking = surface_writes.get_samples_tracking(surface) };
     store.buffer = bind_readback_buffer(host_samples_size(surface));
     // The rows are packed with the default alignment of 4 bytes
     glPixelStorei(GL_PACK_ROW_LENGTH, static_cast<GLint>(surface.width));
@@ -784,11 +791,86 @@ std::optional<SurfaceStore> GLState::start_samples_store(const SurfaceDesc &surf
     return store;
 }
 
+void GLState::load_samples(MemState &mem, const DepthStencilDesc &loaded, const SceGxmDepthStencilSurface &surface) {
+    R_PROFILE(__func__);
+
+    // Both have the same size and are in the same texture
+    const SurfaceDesc &first = loaded[0] ? *loaded[0] : *loaded[1];
+    const std::optional<SurfaceDesc> depth = describe_depth(surface, first.width, first.height);
+    const GLDepthStencilSurfaceCacheInfo *info = surface_cache.find_samples(depth ? *depth : *describe_stencil(surface, first.width, first.height));
+    if (!info)
+        return;
+
+    // OpenGL only takes a depth as a float together with a stencil, in a word each
+    const uint32_t count = first.width * first.height;
+    loaded_depth_stencil.resize(static_cast<size_t>(count) * 2);
+    for (uint32_t i = 0; i < count; i++) {
+        loaded_depth_stencil[i * 2] = std::bit_cast<uint32_t>(surface.background_depth);
+        loaded_depth_stencil[i * 2 + 1] = surface.stencil;
+    }
+    for (const std::optional<SurfaceDesc> &samples : loaded) {
+        if (!samples)
+            continue;
+        loaded_samples.resize(host_samples_size(*samples));
+        load_depth_stencil(*samples, Ptr<const uint8_t>(samples->address).get(mem), loaded_samples.data());
+        if (samples->has_depth()) {
+            for (uint32_t i = 0; i < count; i++)
+                memcpy(&loaded_depth_stencil[i * 2], loaded_samples.data() + i * sizeof(float), sizeof(float));
+        }
+        // Stencil in memory of its own is used instead of the one next to the depth
+        if (samples->has_stencil() && !(samples->has_depth() && loaded[1])) {
+            const uint8_t *stencil = loaded_samples.data() + host_stencil_offset(*samples);
+            const uint32_t row_bytes = host_stencil_row_bytes(*samples);
+            for (uint32_t y = 0; y < first.height; y++) {
+                for (uint32_t x = 0; x < first.width; x++)
+                    loaded_depth_stencil[(y * first.width + x) * 2 + 1] = stencil[y * row_bytes + x];
+            }
+        }
+    }
+
+    const GLsizei width = static_cast<GLsizei>(first.width);
+    const GLsizei height = static_cast<GLsizei>(first.height);
+    const bool scaled = res_multiplier != 1.0f;
+    // Depth of other scenes that only the texture has stays in it when the scene has none, and OpenGL can only leave it out of a blit
+    const bool keeps_depth = !depth && !surface_writes.has_samples_in_memory(info->surface.depth_data.address(), SamplesKind::Depth);
+    const bool blits = scaled || keeps_depth;
+    const DownscaleTarget *guest_sized = blits ? &get_downscale_target(first.width, first.height, info->internal_format) : nullptr;
+
+    GLint previous_texture = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous_texture);
+    glBindTexture(GL_TEXTURE_2D, blits ? guest_sized->texture : info->gl_texture[0]);
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, static_cast<GLint>(first.width));
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_DEPTH_STENCIL, GL_FLOAT_32_UNSIGNED_INT_24_8_REV, loaded_depth_stencil.data());
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    glBindTexture(GL_TEXTURE_2D, previous_texture);
+    if (!blits)
+        return;
+
+    const GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
+    glDisable(GL_SCISSOR_TEST);
+    GLint previous_read_framebuffer = 0;
+    GLint previous_draw_framebuffer = 0;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previous_read_framebuffer);
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previous_draw_framebuffer);
+    if (!samples_readback_framebuffer)
+        glGenFramebuffers(1, &samples_readback_framebuffer);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, guest_sized->framebuffer);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, samples_readback_framebuffer);
+    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, info->gl_texture[0], 0);
+    glBlitFramebuffer(0, 0, width, height, 0, 0, static_cast<GLint>(width * res_multiplier), static_cast<GLint>(height * res_multiplier),
+        (keeps_depth ? 0 : GL_DEPTH_BUFFER_BIT) | GL_STENCIL_BUFFER_BIT, GL_NEAREST);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, previous_read_framebuffer);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, previous_draw_framebuffer);
+    if (scissor)
+        glEnable(GL_SCISSOR_TEST);
+}
+
 bool GLState::load_color_surface(MemState &mem, GLuint texture, const SurfaceDesc &surface) {
     R_PROFILE(__func__);
 
     const SceGxmColorBaseFormat base_format = gxm::get_base_format(surface.format);
-    const std::optional<ReadbackFormat> readback_format = get_readback_format(base_format);
+    const std::optional<ReadbackFormat> readback_format = get_readback_format(surface.format);
     if (!can_store_surfaces || !readback_format)
         return false;
 
@@ -830,7 +912,7 @@ bool GLState::load_color_surface(MemState &mem, GLuint texture, const SurfaceDes
         glBindTexture(GL_TEXTURE_2D, texture);
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, format, type, nullptr);
     } else {
-        const GLenum internal_format = load_raw ? color::get_raw_store_internal_type(base_format) : color::translate_internal_format(base_format);
+        const GLenum internal_format = load_raw ? color::get_raw_store_internal_type(base_format) : color::translate_internal_format(get_image_format(surface.format));
         const DownscaleTarget &guest_sized = get_downscale_target(surface.width, surface.height, internal_format);
         glBindTexture(GL_TEXTURE_2D, guest_sized.texture);
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, format, type, nullptr);

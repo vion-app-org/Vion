@@ -22,8 +22,10 @@
 #include <renderer/gxm_types.h>
 #include <renderer/surface_layout.h>
 
+#include <array>
 #include <cstdint>
 #include <optional>
+#include <utility>
 
 struct MemState;
 
@@ -64,6 +66,8 @@ struct SurfaceDesc {
     bool overlaps(const SurfaceDesc &other) const;
     // Whether every pixel of texture is at the place of one of its pixels, or of a component of it
     bool contains(const SurfaceDesc &texture) const;
+    // The column and row of the pixel at the start of texture. No value if the pixels after it are at other places.
+    std::optional<std::pair<uint32_t, uint32_t>> find_start(const SurfaceDesc &texture) const;
     // Whether an image of it has every pixel of other, at the same place and with the same components
     bool has_pixels_of(const SurfaceDesc &other) const;
     // The surface with the size of an image that has more of its rows and columns. Another size would move swizzled
@@ -77,19 +81,34 @@ SurfaceDesc describe_color_surface(const SceGxmColorSurface &surface);
 // The memory of the depth and stencil samples, none for the ones the surface doesn't have
 std::optional<SurfaceDesc> describe_depth(const SceGxmDepthStencilSurface &surface, uint32_t width, uint32_t height);
 std::optional<SurfaceDesc> describe_stencil(const SceGxmDepthStencilSurface &surface, uint32_t width, uint32_t height);
+// Both of a surface, which are in one host image. No value for one that has no memory of its own.
+using DepthStencilDesc = std::array<std::optional<SurfaceDesc>, 2>;
 // The memory of the first level of a texture. The format only has the right size.
 SurfaceDesc describe_texture(const SceGxmTexture &texture);
 
 // The pixels a backend reads back from its image of a surface, one component after the other in R, G, B, A order
 enum class HostPixels {
     // The components of the guest format, with the same sizes. The packed ones have these layouts, from the top bit:
-    // R4G4B4A4, R5G6B5, A1R5G5B5, A2R10G10B10, B10G11R11 and E5B9G9R9.
+    // R4G4B4A4, R5G6B5, A1R5G5B5, A2B10G10R10 and B10G11R11.
     Guest,
-    // 8 bits a component, for U8U8U8, U4U4U4U4, U5U6U5, U1U5U5U5 and U8U3U3U2
+    // 8 bits a component, for U8U8U8, U4U4U4U4, U5U6U5, U1U5U5U5, U8U3U3U2, and 8 bit formats with alpha but not all colors
     Rgba8,
+    // 16 bits for red and for green, for the formats with only green
+    Rg16,
     // Half floats, for U2F10F10F10 and SE5M9M9M9
     Rgba16f,
 };
+
+// The format to use for the host image of a surface. The pixels of a scene have all four components until they are
+// stored, so a format that doesn't store the first ones has an image with more components than it stores. Blending and
+// the color mask then treat alpha as alpha.
+SceGxmColorBaseFormat get_image_format(SceGxmColorFormat format);
+
+// The order after the alpha of the lowest bits has moved to the highest ones. Another order stays as it is.
+SceGxmColorSwizzle4Mode with_high_alpha(SceGxmColorSwizzle4Mode order);
+// Whether a texture has its smallest component, alpha or a blue of 10 bits, at the other end of the pixel than the image
+// of a surface has it, so that its components have bits of two components of the image
+bool has_components_at_other_bits(SceGxmColorFormat surface, SceGxmTextureFormat sampled);
 
 // The bytes of a pixel the backend reads back
 uint32_t host_bytes_per_pixel(SceGxmColorBaseFormat format, HostPixels pixels);
@@ -118,5 +137,8 @@ uint32_t host_samples_size(const SurfaceDesc &surface);
 
 // Writes the depth and stencil samples to guest, the memory of the surface
 void store_depth_stencil(const SurfaceDesc &surface, uint8_t *guest, const uint8_t *host);
+
+// The other way around. Storing the samples again gives the same memory, but for the mask of DF32M.
+void load_depth_stencil(const SurfaceDesc &surface, const uint8_t *guest, uint8_t *host);
 
 } // namespace renderer

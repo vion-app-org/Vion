@@ -34,6 +34,7 @@
 #include <renderer/vulkan/types.h>
 
 #include <config/state.h>
+#include <util/align.h>
 #include <util/log.h>
 #include <util/tracy.h>
 
@@ -57,8 +58,10 @@ void destroy_command_payload(Command &cmd) {
     case CommandOpcode::SetContext: {
         auto *color_surface = reinterpret_cast<SceGxmColorSurface **>(&cmd.data[sizeof(RenderTarget *)]);
         auto *depth_stencil_surface = reinterpret_cast<SceGxmDepthStencilSurface **>(&cmd.data[sizeof(RenderTarget *) + sizeof(SceGxmColorSurface *)]);
+        auto *load_surface = depth_stencil_surface + 1;
         delete *color_surface;
         delete *depth_stencil_surface;
+        delete *load_surface;
         break;
     }
 
@@ -84,19 +87,31 @@ void destroy_command_payload(Command &cmd) {
     }
 }
 
-// The samples a scene can draw to
-static std::pair<uint32_t, uint32_t> get_samples(const RenderTarget &target) {
-    return { target.guest_width * (target.multisample_mode == SCE_GXM_MULTISAMPLE_4X ? 2 : 1),
-        target.guest_height * (target.multisample_mode == SCE_GXM_MULTISAMPLE_NONE ? 1 : 2) };
+// The pixels of the render target that a scene can draw to
+static std::pair<uint32_t, uint32_t> get_pixels(const Context &context) {
+    return { context.valid_region.xMax + 1, context.valid_region.yMax + 1 };
+}
+
+std::pair<uint32_t, uint32_t> Context::get_drawn_size() const {
+    const auto [width, height] = get_pixels(*this);
+    const uint32_t factor = current_render_target->multisample_mode && !record.color_surface.downscale ? 2 : 1;
+    return { width * factor, height * factor };
+}
+
+// The samples of these pixels
+static std::pair<uint32_t, uint32_t> get_samples(const Context &context) {
+    const SceGxmMultisampleMode multisample_mode = context.current_render_target->multisample_mode;
+    const auto [width, height] = get_pixels(context);
+    return { width * (multisample_mode == SCE_GXM_MULTISAMPLE_4X ? 2 : 1), height * (multisample_mode == SCE_GXM_MULTISAMPLE_NONE ? 1 : 2) };
 }
 
 // The part of the surface a scene can draw to
-static SurfaceDesc describe_drawn_surface(const SceGxmColorSurface &color_surface, const RenderTarget &target) {
+static SurfaceDesc describe_drawn_surface(const SceGxmColorSurface &color_surface, const Context &context) {
     SurfaceDesc surface = describe_color_surface(color_surface);
     // It has a pixel for each sample unless it is downscaled
-    const auto [samples_x, samples_y] = get_samples(target);
-    const uint32_t width = std::min<uint32_t>(surface.width, color_surface.downscale ? target.guest_width : samples_x);
-    const uint32_t height = std::min<uint32_t>(surface.height, color_surface.downscale ? target.guest_height : samples_y);
+    const auto [drawn_width, drawn_height] = color_surface.downscale ? get_pixels(context) : get_samples(context);
+    const uint32_t width = std::min(surface.width, drawn_width);
+    const uint32_t height = std::min(surface.height, drawn_height);
     if (surface.layout != layout::Type::Swizzled) {
         surface.width = width;
         surface.height = height;
@@ -112,31 +127,60 @@ COMMAND(handle_set_context) {
     RenderTarget *rt = helper.pop<RenderTarget *>();
     const SceGxmColorSurface *color_surface = helper.pop<SceGxmColorSurface *>();
     const SceGxmDepthStencilSurface *depth_stencil_surface = helper.pop<SceGxmDepthStencilSurface *>();
+    const SceGxmDepthStencilSurface *load_surface = helper.pop<SceGxmDepthStencilSurface *>();
 
     render_context->current_render_target = rt;
+    // It is made of whole tiles
+    const SceGxmValidRegion region = helper.pop<SceGxmValidRegion>();
+    render_context->valid_region.xMax = std::min<uint32_t>(region.xMax | (layout::TILE_SIZE - 1), rt->guest_width - 1);
+    render_context->valid_region.yMax = std::min<uint32_t>(region.yMax | (layout::TILE_SIZE - 1), rt->guest_height - 1);
 
-    const auto [width, height] = get_samples(*rt);
+    const auto [width, height] = get_samples(*render_context);
 
     if (color_surface && !color_surface->disabled) {
         render_context->record.color_surface = *color_surface;
-        const SurfaceDesc drawn = describe_drawn_surface(*color_surface, *rt);
+        const SurfaceDesc drawn = describe_drawn_surface(*color_surface, *render_context);
         store_overwritten_surfaces(renderer, mem, drawn);
         renderer.surface_writes.next_scene(drawn);
     } else {
         renderer.surface_writes.next_scene(std::nullopt);
         render_context->record.color_surface.data = nullptr;
+        // The one of the image that is drawn to instead
+        render_context->record.color_surface.colorFormat = SCE_GXM_COLOR_FORMAT_U8U8U8U8_ABGR;
         render_context->record.color_surface.downscale = false;
     }
 
     render_context->scene_has_draws = false;
     render_context->stored_samples = {};
+    render_context->loaded_samples = {};
+    // The host image of a multisampled surface doesn't have all of its samples
+    bool can_store = rt->multisample_mode == SCE_GXM_MULTISAMPLE_NONE;
+    const bool has_memory = can_store && !renderer.disable_surface_sync;
+    // For depth and for stencil
+    std::array<bool, 2> in_memory{ has_memory && renderer.can_store_samples(true), has_memory && renderer.can_store_samples(false) };
+    const bool force_store = depth_stencil_surface && !depth_stencil_surface->disabled() && depth_stencil_surface->force_store;
+    const SurfaceWrites &writes = renderer.surface_writes;
+    const bool loads_image = load_surface && load_surface->force_load
+        && !(in_memory[load_surface->depth_data ? 0 : 1] && writes.has_samples_in_memory(load_surface->depth_data.address(), SamplesKind::Depth) && writes.has_samples_in_memory(load_surface->stencil_data.address(), SamplesKind::Stencil));
+    if (!load_surface) {
+        load_surface = depth_stencil_surface;
+    } else if (loads_image) {
+        // Only the image of the load surface has its samples, so draw to that one. Its memory stays as it is.
+        depth_stencil_surface = load_surface;
+        can_store = false;
+        in_memory = {};
+    }
     if (depth_stencil_surface && !depth_stencil_surface->disabled()) {
-        render_context->record.depth_stencil_surface = *depth_stencil_surface;
-        // The host image of a multisampled surface doesn't have all of its samples
-        const bool stores = depth_stencil_surface->force_store && rt->multisample_mode == SCE_GXM_MULTISAMPLE_NONE;
-        const std::array surfaces{ describe_depth(*depth_stencil_surface, width, height), describe_stencil(*depth_stencil_surface, width, height) };
-        for (size_t i = 0; i < surfaces.size(); i++) {
-            const std::optional<SurfaceDesc> &surface = surfaces[i];
+        SceGxmDepthStencilSurface &record = render_context->record.depth_stencil_surface;
+        record = *depth_stencil_surface;
+        record.background_depth = load_surface->background_depth;
+        record.stencil = load_surface->stencil;
+        record.mask = load_surface->mask;
+        record.force_store = force_store;
+        const bool stores = force_store && can_store;
+        const DepthStencilDesc drawn{ describe_depth(record, width, height), describe_stencil(record, width, height) };
+        for (size_t i = 0; i < drawn.size(); i++) {
+            const std::optional<SurfaceDesc> &surface = drawn[i];
             if (!surface)
                 continue;
             if (stores && renderer.can_store_samples(surface->has_depth())) {
@@ -146,7 +190,18 @@ COMMAND(handle_set_context) {
                 store_skipped_samples(renderer, mem, surface->address);
             }
         }
-        renderer.surface_writes.use_samples(surfaces[0], surfaces[1], depth_stencil_surface->force_store);
+        DepthStencilDesc loaded{};
+        if (load_surface->force_load)
+            loaded = { describe_depth(*load_surface, width, height), describe_stencil(*load_surface, width, height) };
+        const SamplesStart start = renderer.surface_writes.begin_samples(renderer, mem, loaded, drawn, force_store, in_memory);
+        render_context->loaded_samples = loaded;
+        if (start == SamplesStart::Memory) {
+            for (const std::optional<SurfaceDesc> &surface : loaded) {
+                if (surface)
+                    finish_writes_to(renderer, mem, surface->address, surface->end());
+            }
+        }
+        record.force_load = start != SamplesStart::Background;
     } else {
         render_context->record.depth_stencil_surface = {};
         render_context->record.depth_stencil_surface.background_depth = 1.0f;
@@ -193,7 +248,7 @@ COMMAND(handle_sync_surface_data) {
     const SceGxmNotification vertex_notification = helper.pop<SceGxmNotification>();
     const SceGxmNotification fragment_notification = helper.pop<SceGxmNotification>();
     // The scene leaves the rest of the memory as it was
-    const SurfaceDesc surface = describe_drawn_surface(render_context->record.color_surface, *render_context->current_render_target);
+    const SurfaceDesc surface = describe_drawn_surface(render_context->record.color_surface, *render_context);
 
     const bool store = surface.address && renderer.cpu_read_watch.should_store(renderer, mem, surface);
     // The store writes to the pages it shares with other surfaces
@@ -202,10 +257,9 @@ COMMAND(handle_sync_surface_data) {
     renderer.end_scene(*render_context, mem, surface, store, renderer.disable_surface_sync);
 
     // Without draws the scene leaves the depth and stencil as they were
-    if (!render_context->scene_has_draws) {
+    if (!render_context->scene_has_draws)
         render_context->stored_samples = {};
-        renderer.surface_writes.use_samples(std::nullopt, std::nullopt, false);
-    }
+    renderer.surface_writes.end_samples(render_context->scene_has_draws);
     for (const std::optional<SurfaceDesc> &samples : render_context->stored_samples) {
         if (!samples)
             continue;
@@ -270,7 +324,6 @@ COMMAND(handle_draw) {
     const std::uint32_t count = helper.pop<const std::uint32_t>();
     const std::uint32_t instance_count = helper.pop<const std::uint32_t>();
     const std::int32_t base_vertex = helper.pop<const std::int32_t>();
-    render_context->scene_has_draws = true;
 
     const uint32_t index_bytes = count * (format == SCE_GXM_INDEX_FORMAT_U16 ? 2 : 4);
     finish_writes_to(renderer, mem, indices.address(), indices.address() + index_bytes);
@@ -278,6 +331,23 @@ COMMAND(handle_draw) {
         // With memory mapping the size is not known, only the first vertex is looked at
         if (stream.data)
             finish_writes_to(renderer, mem, stream.data.address(), stream.data.address() + std::max<uint32_t>(static_cast<uint32_t>(stream.size), 1));
+    }
+
+    if (!render_context->scene_has_draws) {
+        render_context->scene_has_draws = true;
+        // Without downscale the image has all samples, so it is read as one without multisampling
+        const bool downscaled = render_context->record.color_surface.downscale;
+        renderer.surface_writes.begin_draws(mem, downscaled ? render_context->current_render_target->multisample_mode : SCE_GXM_MULTISAMPLE_NONE);
+        // A scene without draws leaves the image as it is, and what the draw reads can still come from it
+        if (renderer.surface_writes.loads_samples()) {
+            const DepthStencilDesc &loaded = render_context->loaded_samples;
+            // A transfer after the start of the scene can still be queued
+            for (const std::optional<SurfaceDesc> &surface : loaded) {
+                if (surface)
+                    finish_writes_to(renderer, mem, surface->address, surface->end());
+            }
+            renderer.load_samples(mem, loaded, render_context->record.depth_stencil_surface);
+        }
     }
 
     // Without a color surface the fragment color is never written to memory. It can only matter if

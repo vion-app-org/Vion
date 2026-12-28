@@ -92,7 +92,9 @@ void set_uniform_buffer(State &state, Context *ctx, const bool is_vertex_uniform
 void set_visibility_buffer(State &state, Context *ctx, Ptr<uint32_t> visibility_address, uint32_t visibility_stride);
 void set_visibility_index(State &state, Context *ctx, bool enable, uint32_t index, bool is_increment);
 
-void set_context(State &state, Context *ctx, RenderTarget *target, SceGxmColorSurface *color_surface, SceGxmDepthStencilSurface *depth_stencil_surface);
+// The scene loads depth and stencil from load_surface if there is one, and draws to depth_stencil_surface
+void set_context(State &state, Context *ctx, RenderTarget *target, SceGxmColorSurface *color_surface, SceGxmDepthStencilSurface *depth_stencil_surface,
+    SceGxmDepthStencilSurface *load_surface, SceGxmValidRegion valid_region);
 void set_vertex_stream(State &state, Context *ctx, const std::size_t index, const std::size_t data_len, const Ptr<const void> stream);
 void draw(State &state, Context *ctx, SceGxmPrimitiveType prim_type, SceGxmIndexFormat index_type, Ptr<const void> index_data, const std::uint32_t index_count, const std::uint32_t instance_count, const std::int32_t base_vertex = 0);
 void transfer_copy(State &state, uint32_t colorKeyValue, uint32_t colorKeyMask, SceGxmTransferColorKeyMode colorKeyMode, const SceGxmTransferImage *images, SceGxmTransferType srcType, SceGxmTransferType destType);
@@ -107,22 +109,22 @@ bool is_renderer_thread();
 // Whether the calling thread can wait for the render thread to store a surface
 bool can_wait_for_renderer(const State &state);
 
-// While one exists on a thread, a CPU read of the memory of a color surface doesn't wait for the surface to
-// be synced, it only has it synced after the next scene. For a thread that reads guest memory while it holds
-// a lock the renderer thread needs, like the one of a notification wait, which would wait for the renderer.
-struct NoCpuReadSync {
-    NoCpuReadSync();
-    ~NoCpuReadSync();
-    NoCpuReadSync(const NoCpuReadSync &) = delete;
-    NoCpuReadSync &operator=(const NoCpuReadSync &) = delete;
+// While one exists on a thread, a CPU access to the memory of a surface doesn't wait for the surface to be
+// synced, it only has it synced after the next scene. For a thread that uses guest memory while it holds a
+// lock the renderer thread needs, like the one of a notification wait, which would wait for the renderer.
+struct NoCpuSync {
+    NoCpuSync();
+    ~NoCpuSync();
+    NoCpuSync(const NoCpuSync &) = delete;
+    NoCpuSync &operator=(const NoCpuSync &) = delete;
 };
 
 /**
- * Gets the color surface that starts at address up to date in guest memory, so a CPU read that is about
- * to happen sees what the GPU drew. Returns when it is done. Does nothing if there is no such surface
- * or surface sync is not available, and when called from a renderer thread.
+ * Copies what the last scene drew to the surface at address from the host image to guest memory, if that was
+ * left out before. Returns when it is done, so the CPU can read it or write over it. Does nothing if there is
+ * no such surface or surface sync is not available, and when called from a renderer thread.
  */
-void sync_surface_for_cpu_read(State &state, Address address);
+void sync_surface_for_cpu(State &state, Address address);
 
 bool create_context(State &state, std::unique_ptr<Context> &context);
 void destroy_context(State &state, std::unique_ptr<Context> &context);
@@ -248,19 +250,6 @@ uint32_t decompress_compressed_texture(SceGxmTextureBaseFormat fmt, void *dest, 
 void decompress_bc_image(uint32_t width, uint32_t height, const uint8_t *block_storage, uint32_t *image, const uint8_t format_id);
 
 /**
- * \brief Try to decompress texture to 16-bit RGB floating point color.
- *
- * \param fmt    Texture base format.
- * \param dest   Destination texture data. Size must be sufficient enough of align(width, 4) * height * 4 (bytes).
- * \param data   Source data to decompress.
- * \param width  Texture width.
- * \param height Texture height.
- *
- * \return Void.
- */
-void decompress_packed_float_e5m9m9m9(SceGxmTextureBaseFormat fmt, void *dest, const void *data, const uint32_t width, const uint32_t height);
-
-/**
  * \brief Solves Z-order on all the blocks of a block compressed texture and stores the resulting pixels in 'dest'.
  *
  * Output results is in format RGBA, with each channel being 8 bits.
@@ -277,14 +266,17 @@ void resolve_z_order_compressed_image(uint32_t width, uint32_t height, const uin
 // Do not use a depth-stencil format as x8d24 is not supported on all GPUs for Vulkan
 void convert_x8u24_to_f32(void *dest, const void *data, const uint32_t width, const uint32_t height, const SceGxmTextureFormat format);
 void convert_U8U3U3U2_to_U8U8U8U8(void *dest, const void *data, const uint32_t width, const uint32_t height);
-void convert_x8u24_to_u24x8(void *dest, const void *data, const uint32_t width, const uint32_t height);
 void convert_f32m_to_f32(void *dest, const void *data, const uint32_t width, const uint32_t height);
 void convert_u2f10f10f10_to_f16f16f16f16(void *dest, const void *data, const uint32_t width, const uint32_t height, const SceGxmTextureFormat format);
 
-// U1U5U5U5 textures keep their 1-bit field in bit 15 (ABGR, ARGB, 1BGR, 1RGB) or in
-// bit 0 (U5U5U5U1_RGBA/BGRA, U5U5U5X1_RGB1/BGR1, for which this returns true).
-// Uploads rotate the texels so that each backend sees a single layout.
-bool is_u5u5u5u1(const SceGxmTextureFormat format);
+// The alpha of U1U5U5U5, U2U10U10U10 and U2F10F10F10 is in the highest bits (ABGR, ARGB, 1BGR, 1RGB) or in the lowest
+// ones (RGBA, BGRA, RGB1, BGR1, for which this returns true).
+// Uploads of the first two rotate the texels so that each backend sees a single layout.
+bool has_low_alpha(SceGxmTextureFormat format);
+// The order after the alpha of the lowest bits has moved to the highest ones. Another order stays as it is.
+SceGxmTextureSwizzle4Mode with_high_alpha(SceGxmTextureSwizzle4Mode order);
+void convert_f11f11f10_to_f10f11f11(void *dest, const void *data, uint32_t width, uint32_t height);
+void convert_u10u10u10u2_to_u2u10u10u10(void *dest, const void *data, uint32_t width, uint32_t height);
 void convert_u5u5u5u1_to_u1u5u5u5(void *dest, const void *data, const uint32_t width, const uint32_t height);
 void convert_u1u5u5u5_to_u5u5u5u1(void *dest, const void *data, const uint32_t width, const uint32_t height);
 
@@ -302,6 +294,8 @@ uint64_t hash_texture_data(const SceGxmTexture &texture, uint32_t texture_size, 
 // hash texture used for texture replacement such that byte in the stride are not hashed
 // this prevent texture duplication in case there are random bytes in the stride
 uint64_t hash_texture_nostride(const SceGxmTexture &texture, const MemState &mem);
+// Sampling a texture with components of more than 16 bits always takes the closest texel
+void remove_unused_filters(SceGxmTexture &texture);
 bool convert_base_texture_format_to_base_color_format(SceGxmTextureBaseFormat format, SceGxmColorBaseFormat &color_format);
 
 } // namespace texture

@@ -65,6 +65,13 @@ TEST(color_store, component_formats) {
     EXPECT_EQ(store_pixel(SCE_GXM_COLOR_FORMAT_U8U8U8U8_BGRA, HostPixels::Guest, RGBA8), 0x814001FE);
     EXPECT_EQ(store_pixel(SCE_GXM_COLOR_FORMAT_U8U8U8_BGR, HostPixels::Rgba8, RGBA8), 0x814001);
     EXPECT_EQ(store_pixel(SCE_GXM_COLOR_FORMAT_U8U8U8_RGB, HostPixels::Rgba8, RGBA8), 0x014081);
+    EXPECT_EQ(store_pixel(SCE_GXM_COLOR_FORMAT_U8_A, HostPixels::Rgba8, RGBA8), 0xFE);
+    EXPECT_EQ(store_pixel(SCE_GXM_COLOR_FORMAT_U8U8_RA, HostPixels::Rgba8, RGBA8), 0x01FE);
+    EXPECT_EQ(store_pixel(SCE_GXM_COLOR_FORMAT_U8U8_AR, HostPixels::Rgba8, RGBA8), 0xFE01);
+    EXPECT_EQ(store_pixel(SCE_GXM_COLOR_FORMAT_S8_A, HostPixels::Rgba8, RGBA8), 0xFE);
+    EXPECT_EQ(store_pixel(SCE_GXM_COLOR_FORMAT_S8S8_RA, HostPixels::Rgba8, RGBA8), 0x01FE);
+    EXPECT_EQ(store_pixel(SCE_GXM_COLOR_FORMAT_S8S8_AR, HostPixels::Rgba8, RGBA8), 0xFE01);
+    EXPECT_EQ(store_pixel(SCE_GXM_COLOR_FORMAT_F16_G, HostPixels::Rg16, std::array<uint16_t, 2>{ 0x1C04, 0x3404 }), 0x3404);
     EXPECT_EQ(store_pixel(SCE_GXM_COLOR_FORMAT_U8U8_GR, HostPixels::Guest, std::array<uint8_t, 2>{ 0x01, 0x40 }), 0x4001);
     EXPECT_EQ(store_pixel(SCE_GXM_COLOR_FORMAT_U8U8_RG, HostPixels::Guest, std::array<uint8_t, 2>{ 0x01, 0x40 }), 0x0140);
     EXPECT_EQ(store_pixel(SCE_GXM_COLOR_FORMAT_F16F16_GR, HostPixels::Guest, std::array<uint16_t, 2>{ 0x1C04, 0x3404 }), 0x34041C04);
@@ -94,9 +101,9 @@ TEST(color_store, packed_formats) {
     EXPECT_EQ(store_pixel(SCE_GXM_COLOR_FORMAT_U8U3U3U2_ARGB, HostPixels::Rgba8, std::array<uint8_t, 4>{ 0x40, 0x81, 0xFE, 0x01 }), 0x0153);
 
     // Red 0, green 0x1C, blue 0x202 and alpha 3
-    EXPECT_EQ(store_pixel(SCE_GXM_COLOR_FORMAT_U10U10U10U2_RGBA, HostPixels::Guest, uint32_t{ 0xC0007202 }), 0x0001C80B);
-    EXPECT_EQ(store_pixel(SCE_GXM_COLOR_FORMAT_U2U10U10U10_ARGB, HostPixels::Guest, uint32_t{ 0xC0007202 }), 0xC0007202);
-    EXPECT_EQ(store_pixel(SCE_GXM_COLOR_FORMAT_U2U10U10U10_ABGR, HostPixels::Guest, uint32_t{ 0xC0007202 }), 0xE0207000);
+    EXPECT_EQ(store_pixel(SCE_GXM_COLOR_FORMAT_U10U10U10U2_RGBA, HostPixels::Guest, uint32_t{ 0xE0207000 }), 0x0001C80B);
+    EXPECT_EQ(store_pixel(SCE_GXM_COLOR_FORMAT_U2U10U10U10_ARGB, HostPixels::Guest, uint32_t{ 0xE0207000 }), 0xC0007202);
+    EXPECT_EQ(store_pixel(SCE_GXM_COLOR_FORMAT_U2U10U10U10_ABGR, HostPixels::Guest, uint32_t{ 0xE0207000 }), 0xE0207000);
 }
 
 TEST(color_store, packed_float_formats) {
@@ -113,11 +120,16 @@ TEST(color_store, packed_float_formats) {
     EXPECT_EQ(store_pixel(SCE_GXM_COLOR_FORMAT_SE5M9M9M9_BGR, HostPixels::Rgba16f, std::array<uint16_t, 4>{ 0x0000, 0x2707, 0x3804, 0x3A06 }), 0x7C041C00);
     EXPECT_EQ(store_pixel(SCE_GXM_COLOR_FORMAT_SE5M9M9M9_BGR, HostPixels::Rgba16f, RGBA16F), 0x7C0D0002);
     EXPECT_EQ(store_pixel(SCE_GXM_COLOR_FORMAT_SE5M9M9M9_BGR, HostPixels::Rgba16f, std::array<uint16_t, 4>{ 0x1C04, 0x380C, 0x3C00, 0 }), 0x84010201);
-    // The same number on both sides of exponent 0
-    EXPECT_EQ(store_pixel(SCE_GXM_COLOR_FORMAT_SE5M9M9M9_BGR, HostPixels::Rgba16f, std::array<uint16_t, 4>{ 0, 0, 0x01FE, 0 }), 0x1FEu << 18);
-    EXPECT_EQ(store_pixel(SCE_GXM_COLOR_FORMAT_SE5M9M9M9_BGR, HostPixels::Rgba16f, std::array<uint16_t, 4>{ 0, 0, 0x03FC, 0 }), (1u << 27) | (0x1FEu << 18));
-    EXPECT_EQ(store_pixel(SCE_GXM_COLOR_FORMAT_SE5M9M9M9_BGR, HostPixels::Guest, uint32_t{ 0x7C0D0002 }), 0x7C0D0002);
-    EXPECT_EQ(store_pixel(SCE_GXM_COLOR_FORMAT_SE5M9M9M9_RGB, HostPixels::Guest, uint32_t{ 0x7C0D0002 }), 0x78090103);
+    // From render_store_shared_exponent: zero, small and negative numbers, and infinity
+    EXPECT_EQ(store_pixel(SCE_GXM_COLOR_FORMAT_SE5M9M9M9_BGR, HostPixels::Rgba16f, std::array<uint16_t, 4>{ 0, 0, 0, 0 }), 0x04020100);
+    EXPECT_EQ(store_pixel(SCE_GXM_COLOR_FORMAT_SE5M9M9M9_BGR, HostPixels::Rgba16f, std::array<uint16_t, 4>{ 0x0080, 0x0100, 0x0200, 0 }), 0x06028120);
+    EXPECT_EQ(store_pixel(SCE_GXM_COLOR_FORMAT_SE5M9M9M9_BGR, HostPixels::Rgba16f, std::array<uint16_t, 4>{ 0x0080, 0x0100, 0x0400, 0 }), 0x14014090);
+    EXPECT_EQ(store_pixel(SCE_GXM_COLOR_FORMAT_SE5M9M9M9_BGR, HostPixels::Rgba16f, std::array<uint16_t, 4>{ 0x3C00, 0, 0, 0 }), 0x80000100);
+    EXPECT_EQ(store_pixel(SCE_GXM_COLOR_FORMAT_SE5M9M9M9_BGR, HostPixels::Rgba16f, std::array<uint16_t, 4>{ 0xBC00, 0x3C00, 0xFBFF, 0 }), 0xF8000000);
+    EXPECT_EQ(store_pixel(SCE_GXM_COLOR_FORMAT_SE5M9M9M9_BGR, HostPixels::Rgba16f, std::array<uint16_t, 4>{ 0x7C00, 0x3C00, 0x7BFF, 0 }), 0xFBFC01FF);
+    EXPECT_EQ(store_pixel(SCE_GXM_COLOR_FORMAT_SE5M9M9M9_BGR, HostPixels::Rgba16f, std::array<uint16_t, 4>{ 0x7BFF, 0, 0, 0 }), 0xF80001FF);
+    EXPECT_EQ(store_pixel(SCE_GXM_COLOR_FORMAT_SE5M9M9M9_BGR, HostPixels::Rgba16f, std::array<uint16_t, 4>{ 0x7E00, 0x3C00, 0, 0 }), 0x80020000);
+    EXPECT_EQ(store_pixel(SCE_GXM_COLOR_FORMAT_SE5M9M9M9_RGB, HostPixels::Rgba16f, RGBA16F), 0x78090103);
 }
 
 // The numbers are mantissa * 2^(exponent - 24)
@@ -138,20 +150,22 @@ TEST(color_store, loads_shared_exponents) {
     EXPECT_EQ(load_pixel(SCE_GXM_COLOR_FORMAT_SE5M9M9M9_BGR, 0xFFFFFFFF), (Rgba16f{ 0x7BFC, 0x7BFC, 0x7BFC, 0x3C00 }));
 }
 
-// Every guest pixel is stored again as it was loaded
+// Every guest pixel is stored again as it was loaded. SE5M9M9M9 isn't here, small numbers change with each store.
 TEST(color_store, load_and_store_keep_the_pixels) {
     // The formats that lose bits when they are stored, or that have another order on the host
     constexpr std::array formats{
         SCE_GXM_COLOR_FORMAT_U8U8U8U8_ABGR, SCE_GXM_COLOR_FORMAT_U8U8U8U8_ARGB, SCE_GXM_COLOR_FORMAT_U8U8U8U8_RGBA, SCE_GXM_COLOR_FORMAT_U8U8U8U8_BGRA,
         SCE_GXM_COLOR_FORMAT_U8U8U8_BGR, SCE_GXM_COLOR_FORMAT_U8U8U8_RGB, SCE_GXM_COLOR_FORMAT_U8U8_RG, SCE_GXM_COLOR_FORMAT_F16F16_RG,
+        SCE_GXM_COLOR_FORMAT_U8_A, SCE_GXM_COLOR_FORMAT_U8U8_RA, SCE_GXM_COLOR_FORMAT_U8U8_AR,
+        SCE_GXM_COLOR_FORMAT_S8_A, SCE_GXM_COLOR_FORMAT_S8S8_RA, SCE_GXM_COLOR_FORMAT_S8S8_AR,
+        SCE_GXM_COLOR_FORMAT_U16_G, SCE_GXM_COLOR_FORMAT_S16_G, SCE_GXM_COLOR_FORMAT_F16_G,
         SCE_GXM_COLOR_FORMAT_F16F16F16F16_ARGB, SCE_GXM_COLOR_FORMAT_F16F16F16F16_RGBA, SCE_GXM_COLOR_FORMAT_F16F16F16F16_BGRA, SCE_GXM_COLOR_FORMAT_F32F32_RG,
         SCE_GXM_COLOR_FORMAT_U4U4U4U4_ABGR, SCE_GXM_COLOR_FORMAT_U4U4U4U4_ARGB, SCE_GXM_COLOR_FORMAT_U4U4U4U4_RGBA, SCE_GXM_COLOR_FORMAT_U4U4U4U4_BGRA,
         SCE_GXM_COLOR_FORMAT_U5U6U5_BGR, SCE_GXM_COLOR_FORMAT_U5U6U5_RGB, SCE_GXM_COLOR_FORMAT_U1U5U5U5_ABGR, SCE_GXM_COLOR_FORMAT_U1U5U5U5_ARGB,
         SCE_GXM_COLOR_FORMAT_U5U5U5U1_RGBA, SCE_GXM_COLOR_FORMAT_U5U5U5U1_BGRA, SCE_GXM_COLOR_FORMAT_U8U3U3U2_ARGB, SCE_GXM_COLOR_FORMAT_U2U10U10U10_ABGR,
         SCE_GXM_COLOR_FORMAT_U2U10U10U10_ARGB, SCE_GXM_COLOR_FORMAT_U10U10U10U2_RGBA, SCE_GXM_COLOR_FORMAT_U10U10U10U2_BGRA, SCE_GXM_COLOR_FORMAT_F11F11F10_RGB,
         SCE_GXM_COLOR_FORMAT_F10F11F11_BGR, SCE_GXM_COLOR_FORMAT_U2F10F10F10_ABGR, SCE_GXM_COLOR_FORMAT_U2F10F10F10_ARGB, SCE_GXM_COLOR_FORMAT_F10F10F10U2_RGBA,
-        SCE_GXM_COLOR_FORMAT_F10F10F10U2_BGRA, SCE_GXM_COLOR_FORMAT_SE5M9M9M9_BGR,
-        SCE_GXM_COLOR_FORMAT_SE5M9M9M9_RGB
+        SCE_GXM_COLOR_FORMAT_F10F10F10U2_BGRA
     };
     constexpr uint32_t size = 256;
     for (const SceGxmColorFormat format : formats) {
@@ -174,7 +188,7 @@ TEST(color_store, load_and_store_keep_the_pixels) {
             std::memcpy(guest.data() + i * sizeof(value), &value, sizeof(value));
         }
 
-        for (const HostPixels pixels : { HostPixels::Guest, HostPixels::Rgba8, HostPixels::Rgba16f }) {
+        for (const HostPixels pixels : { HostPixels::Guest, HostPixels::Rgba8, HostPixels::Rg16, HostPixels::Rgba16f }) {
             if (!can_store_color_surface(format, pixels))
                 continue;
             const uint32_t row_bytes = size * host_bytes_per_pixel(base_format, pixels);
@@ -183,12 +197,7 @@ TEST(color_store, load_and_store_keep_the_pixels) {
             load_color_surface(surface, guest.data(), pixels, host.data(), row_bytes, { 0, 0, size, size });
             store_color_surface(surface, stored.data(), pixels, host.data(), row_bytes, { 0, 0, size, size });
 
-            // SE5M9M9M9 is stored with the smallest exponent that fits, which is the same color
-            std::vector<uint8_t> loaded(host.size());
-            load_color_surface(surface, stored.data(), pixels, loaded.data(), row_bytes, { 0, 0, size, size });
-            EXPECT_EQ(loaded, host) << std::hex << format;
-            if (base_format != SCE_GXM_COLOR_BASE_FORMAT_SE5M9M9M9)
-                EXPECT_EQ(stored, guest) << std::hex << format;
+            EXPECT_EQ(stored, guest) << std::hex << format;
         }
     }
 }
@@ -497,6 +506,62 @@ TEST(depth_store, float_depth_is_stored_as_it_is) {
     EXPECT_EQ(store_sample(SCE_GXM_DEPTH_STENCIL_FORMAT_DF32, 0.25f, 0), 0x3E800000u);
     EXPECT_EQ(store_sample(SCE_GXM_DEPTH_STENCIL_FORMAT_DF32M, 0.25f, 0, false), 0x3E800000u);
     EXPECT_EQ(store_sample(SCE_GXM_DEPTH_STENCIL_FORMAT_DF32M, 0.25f, 0, true), 0xBE800000u);
+}
+
+// Loading samples and storing them again gives the same memory
+TEST(depth_store, load_and_store_keep_the_samples) {
+    constexpr uint32_t width = 256;
+    constexpr uint32_t height = 256;
+    const auto round_trip = [](SceGxmDepthStencilFormat samples, layout::Type type, const auto &guest) {
+        SurfaceDesc surface = linear_samples(samples, width, height, width);
+        surface.layout = type;
+        std::vector<uint8_t> host(host_samples_size(surface));
+        load_depth_stencil(surface, reinterpret_cast<const uint8_t *>(guest.data()), host.data());
+        auto stored = guest;
+        std::ranges::fill(stored, 0);
+        store_depth_stencil(surface, reinterpret_cast<uint8_t *>(stored.data()), host.data());
+        EXPECT_EQ(stored, guest) << std::hex << samples;
+        return host;
+    };
+    for (const layout::Type type : { layout::Type::Linear, layout::Type::Tiled }) {
+        std::vector<uint16_t> words(width * height);
+        std::vector<uint32_t> samples(width * height);
+        std::vector<uint8_t> bytes(width * height);
+        for (uint32_t i = 0; i < width * height; i++) {
+            words[i] = static_cast<uint16_t>(i);
+            // Both ends of the range, and all stencil values
+            samples[i] = (i << 24) | (i & 1 ? 0xFFFFFF - i : i);
+            bytes[i] = static_cast<uint8_t>(i * 7);
+        }
+        round_trip(SCE_GXM_DEPTH_STENCIL_FORMAT_D16, type, words);
+        round_trip(SCE_GXM_DEPTH_STENCIL_FORMAT_S8D24, type, samples);
+        round_trip(SCE_GXM_DEPTH_STENCIL_FORMAT_S8, type, bytes);
+        for (uint32_t i = 0; i < width * height; i++)
+            samples[i] = i << 14;
+        round_trip(SCE_GXM_DEPTH_STENCIL_FORMAT_DF32, type, samples);
+        round_trip(SCE_GXM_DEPTH_STENCIL_FORMAT_DF32M, type, samples);
+    }
+}
+
+// The expected values are the output of the render_depth_encode_d16 hardware test
+TEST(depth_store, the_largest_value_is_loaded_as_one) {
+    const auto load = [](SceGxmDepthStencilFormat samples, uint32_t guest) {
+        const SurfaceDesc surface = linear_samples(samples, 1, 1, 32);
+        std::vector<uint8_t> memory(32 * 4);
+        std::memcpy(memory.data(), &guest, sizeof(guest));
+        std::vector<uint8_t> host(host_samples_size(surface));
+        load_depth_stencil(surface, memory.data(), host.data());
+        float depth;
+        std::memcpy(&depth, host.data(), sizeof(depth));
+        return depth;
+    };
+    EXPECT_EQ(load(SCE_GXM_DEPTH_STENCIL_FORMAT_D16, 0xFFFF), 1.0f);
+    EXPECT_EQ(load(SCE_GXM_DEPTH_STENCIL_FORMAT_D16, 0xFFFE), std::ldexp(65534.0f, -16));
+    EXPECT_EQ(load(SCE_GXM_DEPTH_STENCIL_FORMAT_D16, 0x8000), 0.5f);
+    EXPECT_EQ(load(SCE_GXM_DEPTH_STENCIL_FORMAT_S8D24, 0x42FFFFFF), 1.0f);
+    EXPECT_EQ(load(SCE_GXM_DEPTH_STENCIL_FORMAT_S8D24, 0x42800000), 0.5f);
+    // The mask is in the sign
+    EXPECT_EQ(load(SCE_GXM_DEPTH_STENCIL_FORMAT_DF32M, 0xBE800000), 0.25f);
 }
 
 // Only the samples of the surface are written, each at its place

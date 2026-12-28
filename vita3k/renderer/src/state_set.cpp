@@ -36,6 +36,8 @@
 
 #include <config/state.h>
 
+#include <algorithm>
+
 namespace renderer {
 COMMAND_SET_STATE(region_clip) {
     TRACY_FUNC_COMMANDS_SET_STATE(region_clip);
@@ -50,16 +52,33 @@ COMMAND_SET_STATE(region_clip) {
     else if (!has_msaa && has_downscale)
         factor = 1;
 
-    const uint32_t xMin = helper.pop<uint32_t>() * factor;
-    const uint32_t xMax = helper.pop<uint32_t>() * factor;
-    const uint32_t yMin = helper.pop<uint32_t>() * factor;
-    const uint32_t yMax = helper.pop<uint32_t>() * factor;
+    // no surface is larger
+    constexpr uint32_t max_size = 4096;
+    const uint32_t xMin = std::min(helper.pop<uint32_t>(), max_size);
+    const uint32_t xMax = std::min(helper.pop<uint32_t>(), max_size);
+    const uint32_t yMin = std::min(helper.pop<uint32_t>(), max_size);
+    const uint32_t yMax = std::min(helper.pop<uint32_t>(), max_size);
 
-    render_context->record.region_clip_min.x = static_cast<SceInt>(align_down(xMin, SCE_GXM_TILE_SIZEX));
-    render_context->record.region_clip_min.y = static_cast<SceInt>(align_down(yMin, SCE_GXM_TILE_SIZEY));
-    // borders are inclusive
-    render_context->record.region_clip_max.x = static_cast<SceInt>(align(xMax, SCE_GXM_TILE_SIZEX)) - 1;
-    render_context->record.region_clip_max.y = static_cast<SceInt>(align(yMax, SCE_GXM_TILE_SIZEY)) - 1;
+    // both borders are inclusive, and the region is made of whole tiles, of pixels rather than samples
+    render_context->record.region_clip_min.x = static_cast<SceInt>(align_down(xMin, SCE_GXM_TILE_SIZEX) * factor);
+    render_context->record.region_clip_min.y = static_cast<SceInt>(align_down(yMin, SCE_GXM_TILE_SIZEY) * factor);
+    render_context->record.region_clip_max.x = static_cast<SceInt>((align_down(xMax, SCE_GXM_TILE_SIZEX) + SCE_GXM_TILE_SIZEX) * factor) - 1;
+    render_context->record.region_clip_max.y = static_cast<SceInt>((align_down(yMax, SCE_GXM_TILE_SIZEY) + SCE_GXM_TILE_SIZEY) * factor) - 1;
+
+    if (render_context->current_render_target) {
+        // A scene only draws to its valid region, whatever the mode is
+        GxmRecordState &record = render_context->record;
+        const auto [width, height] = render_context->get_drawn_size();
+        const SceIVector2 last{ static_cast<SceInt>(width) - 1, static_cast<SceInt>(height) - 1 };
+        if (record.region_clip_mode == SCE_GXM_REGION_CLIP_NONE) {
+            record.region_clip_mode = SCE_GXM_REGION_CLIP_OUTSIDE;
+            record.region_clip_min = {};
+            record.region_clip_max = last;
+        }
+        // A clip outside of it is empty
+        record.region_clip_max.x = std::max(std::min(record.region_clip_max.x, last.x), record.region_clip_min.x - 1);
+        record.region_clip_max.y = std::max(std::min(record.region_clip_max.y, last.y), record.region_clip_min.y - 1);
+    }
 
     switch (renderer.current_backend) {
     case Backend::OpenGL:
@@ -231,11 +250,16 @@ COMMAND_SET_STATE(viewport) {
 COMMAND_SET_STATE(depth_bias) {
     TRACY_FUNC_COMMANDS_SET_STATE(depth_bias);
     const bool is_front = helper.pop<bool>();
-    const int factor = helper.pop<int>();
-    const int unit = helper.pop<int>();
+    // a PS Vita only keeps 5 bits of each, as a signed value (16 is -16, 32 is 0)
+    const auto wrap_bias = [](int value) { return static_cast<int>(static_cast<int8_t>(static_cast<uint8_t>(value) << 3)) >> 3; };
+    const int factor = wrap_bias(helper.pop<int>());
+    const int unit = wrap_bias(helper.pop<int>());
 
-    render_context->record.depth_bias_unit = unit;
-    render_context->record.depth_bias_slope = factor;
+    // the host only has the bias of the front faces, which the one of the back faces must not replace
+    if (is_front) {
+        render_context->record.depth_bias_unit = unit;
+        render_context->record.depth_bias_slope = factor;
+    }
 
     switch (renderer.current_backend) {
     case Backend::OpenGL:
